@@ -3,6 +3,7 @@
 // 💡 Tip — 위반건축물 이행강제금 계산기 (건축법 80조·80조의2, 영 115조의2~4, 별표15)
 // 계산은 lib/calc/enforcementFine.ts 단일 출처. 여기서는 입력·표시만 한다.
 
+import { todayYmd } from "@/lib/calc/sunlight";
 import { useMemo, useState } from "react";
 import { Icon } from '@/components/ui/icon'
 import { CalculatorIcon, ChevronDownIcon, FileDownIcon } from "lucide-react";
@@ -202,7 +203,7 @@ export function EnforcementFineSheet({
         import("@react-pdf/renderer"),
         import("@/components/report/EnforcementFineDocument"),
       ]);
-      const reviewDate = new Date().toISOString().slice(0, 10);
+      const reviewDate = todayYmd();
       const blob = await pdf(
         <EnforcementFineDocument
           input={{ address: address || undefined, reviewDate, conditions, result }}

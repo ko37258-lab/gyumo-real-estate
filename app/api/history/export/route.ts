@@ -1,3 +1,4 @@
+import { todayYmd } from "@/lib/calc/sunlight";
 import { createClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
 
@@ -56,7 +57,7 @@ export async function GET() {
     .map((r) => r.map(csvCell).join(","))
     .join("\n");
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayYmd();
   return new NextResponse("﻿" + csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",

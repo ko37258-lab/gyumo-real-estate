@@ -6,6 +6,7 @@
 // lib/calc/sunPosition(태양 위치), lib/calc/aptSunlight(동별 일조 스캔).
 // 좌표 규약은 규모검토 3D와 같다: 로컬 x=동, y=북 → 씬 (x, 높이, -북).
 
+import { todayYmd } from "@/lib/calc/sunlight";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from '@/components/ui/icon'
 import dynamic from "next/dynamic";
@@ -398,7 +399,7 @@ export default function AptSunlight() {
         import("@react-pdf/renderer"),
         import("@/components/report/AptSunlightDocument"),
       ]);
-      const reviewDate = new Date().toISOString().slice(0, 10);
+      const reviewDate = todayYmd();
       const blob = await pdf(
         <AptSunlightDocument
           input={{

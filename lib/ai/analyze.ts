@@ -1,5 +1,6 @@
 "use client";
 
+import { todayYmd } from "@/lib/calc/sunlight";
 import {
   getActiveProvider,
   getClaudeKey,
@@ -85,7 +86,7 @@ export async function testKey(
         provider: "claude",
         apiKey,
         input: {
-          reviewDate: new Date().toISOString().slice(0, 10),
+          reviewDate: todayYmd(),
           scale: {
             landAreaSqm: 100,
             landAreaPyeong: 30,

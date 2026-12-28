@@ -1,5 +1,6 @@
 "use client";
 
+import { todayYmd } from "@/lib/calc/sunlight";
 import Link from "next/link";
 import { Icon } from '@/components/ui/icon'
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -130,7 +131,7 @@ export function ReportDialog() {
   };
 
   const fileName = useMemo(() => {
-    const d = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const d = todayYmd().replace(/-/g, "");
     return `미스터홈즈_검토보고서_${d}.pdf`;
   }, []);
 

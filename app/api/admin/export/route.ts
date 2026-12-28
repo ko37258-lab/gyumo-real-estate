@@ -1,3 +1,4 @@
+import { todayYmd } from "@/lib/calc/sunlight";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createAdminClient } from "@supabase/supabase-js";
 
@@ -31,7 +32,7 @@ export async function GET() {
     .select("id, email, full_name, phone, role, is_admin, credits, signup_provider, agreed_terms, agreed_at, created_at")
     .order("created_at", { ascending: false });
 
-  const today = new Date().toISOString().split("T")[0]; // 파일명용
+  const today = todayYmd(); // 파일명용
   // 일 3건 리셋 모델 폐기 — 오늘사용/한도 대신 크레딧 잔액을 내보낸다
   const headers = ["이메일", "이름", "전화번호", "등급", "크레딧", "가입경로", "크레딧구매", "개인정보동의", "동의일시", "가입일"];
 

@@ -6,6 +6,7 @@
 //  - AI 분석 없음. 지금 화면 값(buildReportInputs = computePlan 단일 계산원)만 그대로 1장에 담는다.
 //  - 작성자 인적사항은 브라우저에 저장(lib/report/reporter) — 사람마다 자기 이름으로 출력.
 
+import { todayYmd } from "@/lib/calc/sunlight";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FileTextIcon,
@@ -88,7 +89,7 @@ export function OnePagerDialog() {
   }, [previewUrl]);
 
   const fileName = useMemo(() => {
-    const d = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    const d = todayYmd().replace(/-/g, "");
     return `규모검토_한장보고서_${d}.pdf`;
   }, []);
 

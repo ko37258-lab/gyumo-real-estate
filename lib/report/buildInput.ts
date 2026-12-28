@@ -221,7 +221,7 @@ export function buildReportInputs(): ReportInputs {
   return {
     address: sim.address || undefined,
     addressStatus: determineAddressStatus({ address: sim.address, lotInfo: sim.lotInfo }),
-    reviewDate: new Date().toISOString().slice(0, 10),
+    reviewDate: todayYmd(),
     land,
     usePrices,
     market,
