@@ -5,7 +5,7 @@
 import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { INTRO_S, TILT_S, type BuildClock } from "@/lib/three/buildClock";
+import { INTRO_S, MAP_WAIT_S, TILT_S, type BuildClock } from "@/lib/three/buildClock";
 
 const FOV_T = Math.tan((35 / 2) * (Math.PI / 180));
 
@@ -15,7 +15,7 @@ export function Director({ clock, heightM, lotSide, floor1At, onTime, onEnd }: {
 }) {
   const { camera, invalidate, size, scene } = useThree();
   const controls = useThree((s) => s.controls) as unknown as (THREE.EventDispatcher<{ start: object }> & { target: THREE.Vector3; update: () => void }) | null;
-  const last = useRef(0), shown = useRef(-1);
+  const last = useRef(0), shown = useRef(-1), waited = useRef(0);
 
   useEffect(() => { clock.wake = invalidate; invalidate(); return () => { clock.wake = () => {}; }; }, [clock, invalidate]);
   useEffect(() => { // 손으로 돌리면 카메라는 손에 맡기고 짓기만 이어 간다
@@ -31,7 +31,8 @@ export function Director({ clock, heightM, lotSide, floor1At, onTime, onEnd }: {
       if (hood && hood.scale.y !== 1) { hood.visible = true; hood.scale.y = 1; }
     }
     if (clock.playing) {
-      if (clock.intro > 0) clock.intro = Math.max(0, clock.intro - Math.min(dt, 0.1));
+      if (clock.intro > 0 && !clock.mapReady && waited.current < MAP_WAIT_S) waited.current += Math.min(dt, 0.1);
+      else if (clock.intro > 0) clock.intro = Math.max(0, clock.intro - Math.min(dt, 0.1));
       else clock.t = Math.min(clock.total, clock.t + Math.min(dt, 0.1) / clock.per);
       invalidate();
       if (clock.cine) {

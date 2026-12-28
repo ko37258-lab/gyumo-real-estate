@@ -450,6 +450,7 @@ const Scene = memo(function Scene({
 }) {
   const zone = useSimulatorStore((s) => s.zone);
   const roadM = useSimulatorStore((s) => s.roadM);
+  const mapReady = useCallback(() => clock.set({ mapReady: true }), [clock]);
   // 실형상일 때 연속지적도 도로 필지(지목 도)를 실제 모양대로 깔면, 남쪽 고정 직사각형 도로는 숨긴다
   const [roadPolyCount, setRoadPolyCount] = useState(0);
   const sunOnRaw = useSimulatorStore((s) => s.sunOn);
@@ -578,9 +579,9 @@ const Scene = memo(function Scene({
       {/* <Icon name="globe" /> 위성 바닥 + <Icon name="neighborhood" /> 주변 건물 — 실형상(경위도 중심)이 있을 때만 */}
       {parcelShape && ground && (
         <>
-          <GroundImagery centerLon={parcelShape.centerLon} centerLat={parcelShape.centerLat} halfM={190} hole y={-0.35} layer={ground} />
           {/* 가까운 곳은 더 또렷한 사진을 겹친다. 못 받으면 아래 사진이 보인다 */}
-          <GroundImagery centerLon={parcelShape.centerLon} centerLat={parcelShape.centerLat} halfM={ground === "Base" ? 135 : 90} hole zoom={19} y={-0.08} layer={ground} />
+          <GroundImagery centerLon={parcelShape.centerLon} centerLat={parcelShape.centerLat} halfM={ground === "Base" ? 135 : 90} hole zoom={19} y={-0.08} layer={ground} onReady={mapReady} />
+          <GroundImagery centerLon={parcelShape.centerLon} centerLat={parcelShape.centerLat} halfM={190} hole y={-0.35} layer={ground} />
         </>
       )}
       {parcelShape && showNeighbors && <Neighborhood shape={parcelShape} heightM={heightM} />}
