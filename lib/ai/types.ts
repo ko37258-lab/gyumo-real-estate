@@ -87,6 +87,8 @@ export interface ReportInputs {
   usePrices?: ReportUsePrices;
   /** 3D 매스 캡쳐 (base64 JPEG dataURL, 기본 뷰) — PDF에 임베드. AI 프롬프트에는 보내지 않음. */
   visualization3D?: string;
+  /** 실사 예상 이미지 (AI 그림, base64 JPEG) — 회원이 만들고 넣기로 했을 때만. AI 프롬프트에는 보내지 않음. */
+  realPhoto?: string;
   /** 3D 다각도 캡쳐 — 기본(iso)·남측 정면·북측 정면 (플렉시티식 3컷) */
   visualization3DViews?: { iso?: string; south?: string; north?: string };
   /** 분양·월세 수익 추정 — 주거계 용도 + 가설계 세대수 + 인근 실거래(use-prices) 있을 때 */

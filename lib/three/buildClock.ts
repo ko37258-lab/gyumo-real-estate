@@ -16,11 +16,13 @@ export interface BuildClock {
   open: boolean;
   /** 영상 비율(가로/세로) — 저장할 때 잘리지 않게 카메라 거리를 맞춘다 */
   crop: number | null;
+  /** 실사 밑그림을 찍는 한 프레임 */
+  snap: boolean;
   wake: () => void;
   set: (patch: Partial<Omit<BuildClock, "set">>) => void;
 }
 export function newClock(): BuildClock {
-  const c: BuildClock = { t: 0, total: 1, per: 0.6, playing: false, intro: 0, mapReady: false, cine: true, open: false, crop: null, wake: () => {}, set: (patch) => { Object.assign(c, patch); } };
+  const c: BuildClock = { t: 0, total: 1, per: 0.6, playing: false, intro: 0, mapReady: false, cine: true, open: false, crop: null, snap: false, wake: () => {}, set: (patch) => { Object.assign(c, patch); } };
   return c;
 }
 /** 위에서 본 지도 → 비스듬히 기울이기까지 걸리는 초. 뒤쪽 TILT_S 초 동안 기운다 */

@@ -31,6 +31,8 @@ import {
   describeCaptureFailure,
   type ImageCaptureResult,
 } from "@/lib/report/captureImages";
+import { RealPhotoReportNote } from "@/components/simulator/build3d/RealPhoto";
+import { realPhotoForReport } from "@/store/realphoto";
 import { warmUpPdfWorker, generateOnePagerInWorker } from "@/lib/pdf/pdfWorkerClient";
 import { getBrandConfig } from "@/lib/branding/storage";
 import {
@@ -115,6 +117,7 @@ export function OnePagerDialog() {
         ...base,
         locationMap: cap?.locationMap ?? undefined,
         visualization3D: cap?.visualization3D?.iso,
+        realPhoto: cap ? realPhotoForReport() : undefined,
       };
       const blob = await buildBlob(input);
       if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -302,6 +305,7 @@ export function OnePagerDialog() {
               />
               위치도·3D 매스 이미지 넣기 (3D 탭을 잠깐 열어 캡쳐합니다)
             </label>
+            {withImages && <div className="pl-6"><RealPhotoReportNote /></div>}
             {withImages && !locationMapReady && (
               <p className="text-[10.5px] text-amber-700 pl-6 break-keep">
                 위치도는 지번 조회(실형상 확인) 후에만 포함됩니다 — 지금은 3D 매스만 들어갑니다.

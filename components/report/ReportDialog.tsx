@@ -43,6 +43,8 @@ import {
   describeCaptureFailure,
   type ImageCaptureResult,
 } from "@/lib/report/captureImages";
+import { RealPhotoReportNote } from "@/components/simulator/build3d/RealPhoto";
+import { realPhotoForReport } from "@/store/realphoto";
 import { warmUpPdfWorker, generatePdfInWorker } from "@/lib/pdf/pdfWorkerClient";
 import { getBrandConfig } from "@/lib/branding/storage";
 import { useLandInfoStore } from "@/store/landinfo";
@@ -206,10 +208,11 @@ export function ReportDialog() {
       // ★ 입력 스냅샷 — 이 시점 값으로 고정. 이후 화면을 바꿔도 이 보고서(PDF·인쇄)엔 섞이지 않는다.
       const built0 = applySections(buildReportInputs());
       const built = cap?.locationMap ? { ...built0, locationMap: cap.locationMap } : built0;
+      const realPhoto = cap ? realPhotoForReport() : undefined; // 「이미지 없이 계속」이면 뺀다
       const withImages = (status: "done" | "skipped"): ReportInputs =>
         cap?.visualization3D
-          ? { ...built, aiStatus: status, visualization3D: cap.visualization3D.iso, visualization3DViews: cap.visualization3D }
-          : { ...built, aiStatus: status };
+          ? { ...built, aiStatus: status, realPhoto, visualization3D: cap.visualization3D.iso, visualization3DViews: cap.visualization3D }
+          : { ...built, aiStatus: status, realPhoto };
 
       if (action === "skip") {
         setInput(withImages("skipped"));
@@ -531,6 +534,7 @@ function IdleView({
             </label>
           ))}
         </div>
+        <div className="mt-2 border-t border-border pt-2"><RealPhotoReportNote /></div>
         <div className="mt-1.5 text-[10px] text-muted-foreground">
           ※ 규모 검토·검토 요약은 항상 수록됩니다. 체크 해제 항목은 PDF와 분석에서 제외됩니다.
         </div>

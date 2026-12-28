@@ -351,16 +351,18 @@ function CoverPage({
           </View>
 
           {/* 히어로 — 3D 렌더(크게) + 위치도(작게) 나란히 */}
-          {input.visualization3D || input.locationMap ? (
+          {input.realPhoto || input.visualization3D || input.locationMap ? (
             <View style={{ marginTop: 14, flexDirection: "row", gap: 8 }}>
-              {input.visualization3D ? (
+              {input.realPhoto || input.visualization3D ? (
                 <View style={{ flex: input.locationMap ? 1.7 : 1 }}>
                   <PdfImage
-                    src={input.visualization3D}
+                    src={input.realPhoto || input.visualization3D}
                     style={{ width: "100%", height: 168, objectFit: "contain", borderRadius: 3 }}
                   />
                   <PdfText style={{ fontSize: 8, color: COLORS.GRAY, marginTop: 3, fontFamily: "Pretendard" }}>
-                    3D 매스 — 건폐율·용적률{input.scale.sunlightApplied ? "·정북 일조사선" : ""}·주차 반영 (치수 m · 입력 조건 기준 이론상 규모)
+                    {input.realPhoto
+                      ? "실사 예상 이미지 — AI가 그린 그림으로 실제와 다를 수 있음"
+                      : `3D 매스 — 건폐율·용적률${input.scale.sunlightApplied ? "·정북 일조사선" : ""}·주차 반영 (치수 m · 입력 조건 기준 이론상 규모)`}
                   </PdfText>
                 </View>
               ) : null}
@@ -1462,6 +1464,16 @@ function ScalePage({
               ※ 입력된 건폐율·용적률{sunlightSectionAllowed(s) ? "·정북 일조사선" : ""}·주차 배치가 모두 반영된 3D 매스(치수 m·층 번호 표기). 회전 가능한 인터랙티브 버전은 시뮬레이터에서 확인하세요.
             </PdfText>
           </View>
+        </View>
+      ) : null}
+
+      {input.realPhoto ? (
+        <View wrap={false} style={{ marginTop: 14 }}>
+          <PdfText style={styles.h3}>({input.visualization3D ? "e" : "d"}) 실사 예상 이미지</PdfText>
+          <PdfImage src={input.realPhoto} style={{ width: "100%", height: 270, objectFit: "contain" }} />
+          <PdfText style={[styles.muted, { marginTop: 6 }]}>
+            ※ 3D 매스를 바탕으로 AI가 그린 예상 이미지입니다. 층수·면적·높이는 본문의 산정값을 기준으로 보시고, 외장 마감·주변 모습은 실제와 다를 수 있습니다.
+          </PdfText>
         </View>
       ) : null}
     <View style={{ height: 18 }} /></>

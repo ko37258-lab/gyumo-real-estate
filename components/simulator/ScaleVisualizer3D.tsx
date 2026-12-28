@@ -41,6 +41,8 @@ import { BUILD_STYLES } from "@/lib/three/buildStyles";
 import { INTRO_S, newClock, secondsPerStep, type BuildClock } from "@/lib/three/buildClock";
 import { takeDrawReturn } from "@/lib/drawOnLand";
 import { canRecord, recordCanvas } from "@/lib/three/recordVideo";
+import { nearestAspect } from "@/lib/ai/realPhoto";
+import { RealPhotoButton, RealPhotoCard } from "@/components/simulator/build3d/RealPhoto";
 import { BuildingBuild } from "@/components/simulator/build3d/BuildingBuild";
 import { Director } from "@/components/simulator/build3d/Director";
 import { BuildPicker } from "@/components/simulator/build3d/BuildPicker";
@@ -357,6 +359,14 @@ export default function ScaleVisualizer3D() {
           </button>
           <button type="button" disabled={recBusy} className={chip} onClick={playThree}>3가지 이어 보기</button>
           {canRecord() && <button type="button" disabled={recBusy} className={`${chip} ${saveOpen ? on : ""}`} aria-expanded={saveOpen} onClick={() => setSaveOpen((v) => !v)}>영상으로 저장</button>}
+          <RealPhotoButton className={chip} disabled={recBusy} title={`${address || "규모검토"} ${headline}`}
+            spec={{ usage: USE_SHORT_LABEL[usage], look, floors: plan.floors.length, heightM: plan.heightM }}
+            prepare={() => {
+              const midway = !done || playing;
+              setSelected(null); setAutoRotate(false); setOpen(false); clock.set({ open: false, cine: false });
+              if (midway) { seek(total); setPreset((p) => ({ ...p, n: p.n + 1 })); } // 짓던 중이면 다 지은 모습이 보이게 맞춘다
+              return midway ? 1400 : 120;
+            }} />
         </div>
         {saveOpen && (
           <div className="mt-2 rounded-md bg-secondary/60 p-2">
@@ -372,6 +382,8 @@ export default function ScaleVisualizer3D() {
           </div>
         )}
       </div>
+
+      <RealPhotoCard />
 
       {/* 보기 줄 */}
       <div className="flex flex-wrap items-center gap-1.5 border-t border-border bg-secondary/40 px-2.5 py-1.5">
@@ -584,7 +596,7 @@ const Scene = memo(function Scene({
           <GroundImagery centerLon={parcelShape.centerLon} centerLat={parcelShape.centerLat} halfM={190} hole y={-0.35} layer={ground} />
         </>
       )}
-      {parcelShape && showNeighbors && <Neighborhood shape={parcelShape} heightM={heightM} />}
+      {parcelShape && showNeighbors && <Neighborhood shape={parcelShape} heightM={heightM} clock={clock} />}
       {/* <Icon name="road" /> 실제 도로면 — 지목 도 필지 폴리곤 (실형상일 때만) */}
       {parcelShape && <RoadSurfaces shape={parcelShape} roadM={roadM} onLoaded={setRoadPolyCount} />}
 
@@ -755,7 +767,7 @@ function Annotations({ outlines, base, floors, heightM, northY, sunOn, rule }: {
   const topNorthY = polygonBounds(base[n - 1]).maxY;
   const need = sunOn ? requiredSetbackM(floors[n - 1].topM, rule) : 0;
   return (
-    <group>
+    <group name="guides">
       {outlines.map((pts, i) => {
         if (i % step !== 0 && i !== n - 1) return null;
         const s = southEdge(pts);
@@ -789,9 +801,62 @@ const CAPTURE_DIRS: Record<"iso" | "south" | "north", [number, number, number]> 
 };
 
 function CaptureRegistrar({ clock }: { clock: BuildClock }) {
-  const { gl, camera, scene, advance } = useThree();
+  const { gl, camera, scene, advance, get } = useThree();
   useEffect(() => {
-    const fn = (view: "iso" | "south" | "north" = "iso") => {
+    const fn = (view: "iso" | "south" | "north" | "now" = "iso") => {
+      // 짓는 영상이 바꿔 둔 '바라보는 곳'이 남아 있으면 한 프레임 그릴 때 그쪽을 다시 봐서 꼭대기가 잘린다
+      const aim = (get().controls as unknown as { target: THREE.Vector3 } | null)?.target;
+      const aimWas = aim?.clone();
+      // 실사 사진의 밑그림 — 지금 보는 각도 그대로, 치수·글자·선만 빼고 찍는다
+      if (view === "now") {
+        const hidden: THREE.Object3D[] = [];
+        scene.traverse((o) => {
+          const guide = o.name === "guides" || "isLine2" in o || "isLineSegments2" in o || ("text" in o && "sync" in o);
+          if (guide && o.visible) { o.visible = false; hidden.push(o); }
+        });
+        const el = gl.domElement;
+        const { ratio } = nearestAspect(el.clientWidth, el.clientHeight);
+        const box = Math.min(el.clientWidth, el.clientHeight * ratio);
+        // 건물이 다 들어올 때까지 같은 방향으로만 물러난다 — 꼭대기가 잘리면 층수가 틀린 사진이 된다
+        const st = useSimulatorStore.getState();
+        const top = planFromState(st).heightM;
+        const side = Math.sqrt(Math.max(st.lotSqm, 1)) / 2;
+        const lot = st.parcelShape?.bounds ?? { minX: -side, maxX: side, minY: -side, maxY: side };
+        const from = camera.position.clone(), look = new THREE.Vector3(0, top * LOOK_AT, 0);
+        const fits = () => [lot.minX, lot.maxX].every((x) => [lot.minY, lot.maxY].every((y) => [0, top + 3].every((z) => {
+          const p = new THREE.Vector3(x, z, -y).project(camera);
+          return p.z < 1 && Math.abs(p.x) < (0.94 * box) / el.clientWidth && Math.abs(p.y) < (0.94 * box) / ratio / el.clientHeight;
+        })));
+        for (let i = 0; i < 40; i++) {
+          camera.lookAt(look); camera.updateMatrixWorld();
+          if (fits()) break;
+          camera.position.sub(look).multiplyScalar(1.07).add(look);
+        }
+        aim?.copy(look);
+        clock.set({ snap: true });
+        // 작은 폰 화면에서도 밑그림은 또렷하게
+        const pr = gl.getPixelRatio();
+        gl.setPixelRatio(Math.min(5, Math.max(pr, 1600 / box)));
+        advance(performance.now(), true);
+        const w = Math.min(el.width, el.height * ratio), h = w / ratio;
+        const c = document.createElement("canvas");
+        c.width = Math.round(Math.min(1600, w));
+        c.height = Math.round(c.width / ratio);
+        const g = c.getContext("2d");
+        if (g) {
+          g.fillStyle = "#cfe3f5";
+          g.fillRect(0, 0, c.width, c.height);
+          g.drawImage(el, (el.width - w) / 2, (el.height - h) / 2, w, h, 0, 0, c.width, c.height);
+        }
+        gl.setPixelRatio(pr);
+        hidden.forEach((o) => { o.visible = true; });
+        clock.set({ snap: false });
+        camera.position.copy(from);
+        if (aim && aimWas) aim.copy(aimWas);
+        camera.lookAt(aimWas ?? look);
+        advance(performance.now(), true);
+        return c.toDataURL("image/jpeg", 0.92);
+      }
       // ── 1) 캡쳐 직전, 매스가 화면을 채우도록 카메라를 잠시 맞춘다 ──
       // 사용자가 멀리 줌아웃해 둔 상태로 캡쳐하면 PDF에 빈 하늘·바닥만 크게
       // 실린다. 건물 크기에서 적정 거리를 계산해 강제 1프레임을 그린 뒤
@@ -824,6 +889,7 @@ function CaptureRegistrar({ clock }: { clock: BuildClock }) {
       const dir = new THREE.Vector3(...CAPTURE_DIRS[view]).normalize();
       camera.position.copy(target.clone().add(dir.multiplyScalar(dist)));
       camera.lookAt(target);
+      aim?.copy(target);
       // 도심 밀집지는 이웃 건물이 카메라를 가려 대상 매스가 안 보인다(성내동 실측) —
       // 캡처 프레임에서만 주변 건물을 숨기고, 화면에서는 그대로 둔다.
       const neighborhood = scene.getObjectByName("neighborhood");
@@ -869,7 +935,8 @@ function CaptureRegistrar({ clock }: { clock: BuildClock }) {
       if (neighborhood) neighborhood.visible = neighborhoodWasVisible;
       clock.set(prev);
       camera.position.copy(prevPos);
-      camera.lookAt(target);
+      if (aim && aimWas) aim.copy(aimWas);
+      camera.lookAt(aimWas ?? target);
       advance(performance.now(), true);
       return data;
     };
@@ -877,7 +944,7 @@ function CaptureRegistrar({ clock }: { clock: BuildClock }) {
     return () => {
       useSimulatorStore.getState().setCapture3D(null);
     };
-  }, [gl, camera, scene, advance, clock]);
+  }, [gl, camera, scene, advance, get, clock]);
   return null;
 }
 
@@ -898,7 +965,7 @@ function EnvLighting() {
 /** <Icon name="star" /> 태양 궤적 — 하루 태양 호(점선) + 9·12·15시 눈금 + 현재 시각 태양 구체 */
 function SunPath({ data }: { data: SunPathData }) {
   return (
-    <group>
+    <group name="guides">
       {data.arc.length >= 2 && (
         <Line
           points={data.arc}
@@ -1116,7 +1183,7 @@ function RoadLabel({
 
 function NorthArrow({ z }: { z: number }) {
   return (
-    <group position={[0, 0.05, z]}>
+    <group name="guides" position={[0, 0.05, z]}>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
         <circleGeometry args={[1.6, 24]} />
         <meshStandardMaterial color="#ffffff" />
@@ -1505,7 +1572,7 @@ function RoadSurfaces({
   );
 }
 
-function Neighborhood({ shape, heightM }: { shape: ParcelShape; heightM: number }) {
+function Neighborhood({ shape, heightM, clock }: { shape: ParcelShape; heightM: number; clock: BuildClock }) {
   const [items, setItems] = useState<NeighborLocal[] | null>(null);
 
   useEffect(() => {
@@ -1587,6 +1654,8 @@ function Neighborhood({ shape, heightM }: { shape: ParcelShape; heightM: number 
       if (!spot) return;
       const m = mesh.material as THREE.MeshStandardMaterial;
       const want = blocksView(camera.position.toArray(), [0, heightM * 0.45, 0], targetR, spot) ? 0.07 : 1;
+      mesh.visible = !(clock.snap && want < 1); // 사진을 찍을 때는 가리는 건물을 흐리게 두지 않고 뺀다
+      if (clock.snap && want === 1) m.opacity = 1;
       if (Math.abs(m.opacity - want) < 0.01) { m.opacity = want; } else { m.opacity += (want - m.opacity) * Math.min(1, dt * 6); moving = true; }
       const clear = m.opacity < 0.98;
       if (m.transparent !== clear) { m.transparent = clear; m.depthWrite = !clear; m.needsUpdate = true; }

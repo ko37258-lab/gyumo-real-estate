@@ -269,10 +269,13 @@ export function OnePagerDocument({
   comment,
 }: OnePagerProps) {
   const f: OnePagerFields = buildOnePagerFields(input);
-  const images: Array<{ src: string; cap: string }> = [];
+  const images: Array<{ src: string; cap: string; side?: string }> = [];
   if (input.locationMap) images.push({ src: input.locationMap, cap: "위치도 (위성)" });
   if (input.visualization3D)
-    images.push({ src: input.visualization3D, cap: "배치 매스 (입력 조건 기준 추정 형상)" });
+    images.push({ src: input.visualization3D, cap: input.realPhoto ? "배치 매스 (추정 형상) · 실사 예상 이미지 (AI 그림, 실제와 다를 수 있음)" : "배치 매스 (입력 조건 기준 추정 형상)", side: input.realPhoto });
+  else if (input.realPhoto) images.push({ src: input.realPhoto, cap: "실사 예상 이미지 (AI 그림, 실제와 다를 수 있음)" });
+  // 사업비 칸까지 있으면 사진을 조금 낮춰 한 장을 지킨다
+  const imgH = images.length > 1 ? (f.costRows.length > 0 ? 70 : 86) : 116;
   const v = f.verdict ? VERDICT_STYLE[f.verdict.kind] : null;
   const cautionShown = f.cautions.slice(0, 4);
   const cautionRest = f.cautions.length - cautionShown.length;
@@ -383,10 +386,21 @@ export function OnePagerDocument({
             <View style={[s.col, { flex: 1.02 }]}>
               {images.map((im) => (
                 <View key={im.cap} style={s.imgBox} wrap={false}>
-                  <PdfImage
-                    src={im.src}
-                    style={[s.img, { height: images.length > 1 ? 86 : 116 }]}
-                  />
+                  {/* 실사 사진은 3D 옆에 나란히 — 높이가 그대로라 한 장을 넘지 않는다 */}
+                  {im.side ? (
+                    <View style={{ flexDirection: "row", gap: 4 }}>
+                      {[im.src, im.side].map((src, i) => (
+                        <View key={i} style={{ flex: 1 }}>
+                          <PdfImage src={src} style={[s.img, { height: imgH }]} />
+                        </View>
+                      ))}
+                    </View>
+                  ) : (
+                    <PdfImage
+                      src={im.src}
+                      style={[s.img, { height: imgH }]}
+                    />
+                  )}
                   <Text style={s.imgCap}>{im.cap}</Text>
                 </View>
               ))}

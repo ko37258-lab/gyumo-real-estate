@@ -114,7 +114,7 @@ export default function SettingsPage() {
           </ol>
           <p className="text-[11px] text-muted-foreground">
             <b>Gemini는 무료 사용량</b>이 있어 보고서 분석 정도는 대부분 무료 범위에서 씁니다.
-            지번 조회·지도·실거래 자료는 회사가 제공하므로 키가 필요 없습니다 — 이 키는 <b>보고서 AI 분석에만</b> 씁니다.
+            지번 조회·지도·실거래 자료는 회사가 제공하므로 키가 필요 없습니다 — 이 키는 <b>보고서 AI 분석과 3D 실사 사진</b>에만 씁니다. 실사 사진은 무료 사용량이 없어 결제 등록이 된 Gemini 키가 필요합니다.
           </p>
         </div>
 
@@ -123,7 +123,7 @@ export default function SettingsPage() {
           badge="1순위 추천"
           badgeColor="bg-[var(--info)] text-white"
           docUrl="https://aistudio.google.com/apikey"
-          docLabel="구글 AI 스튜디오 · 무료 사용량 있음"
+          docLabel="구글 AI 스튜디오 · 보고서 분석은 무료 사용량 있음"
           howTo="구글 계정으로 로그인 → [Create API key] → AIza… 로 시작하는 키 복사 → 아래에 붙여넣기"
           input={geminiInput}
           setInput={setGeminiInput}
