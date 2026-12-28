@@ -2,6 +2,8 @@
 
 import dynamic from "next/dynamic";
 import { Icon } from '@/components/ui/icon'
+import { groundTiles } from "@/components/three/GroundImagery";
+import { DrawOnLand } from "@/components/simulator/DrawOnLand";
 import { useSimulatorStore } from "@/store/simulator";
 import { usePlan } from "@/lib/plan/usePlan";
 import { ZONES } from "@/lib/zones";
@@ -306,7 +308,7 @@ export function ScaleVisualizer() {
   // 평면도 geometry
   const planCx = 175;
   const planCy = 195;
-  const lotPx = 200;
+  const lotPx = parcelShape ? 130 : 200; // 실제 지도 위에서는 둘레가 보이게 작게
   const lx = planCx - lotPx / 2;
   const ly = planCy - lotPx / 2;
   const bldScale = Math.sqrt(covPct / 100);
@@ -364,7 +366,14 @@ export function ScaleVisualizer() {
           return { path: pathOf(localPts), labelXY: toSvg(c), label: m.label };
         })
       : null;
+    // 지도 조각 — 평면도와 같은 축척·같은 자리에 깐다
+    const half = 190 / s;
+    const tiles = groundTiles(parcelShape.centerLon, parcelShape.centerLat, half + Math.max(Math.abs(cx0), Math.abs(cy0)), half > 90 ? 18 : 19, "Base").map((t) => {
+      const [x, y] = toSvg([t.cx - t.w / 2, t.cy + t.h / 2]);
+      return { url: t.url, x, y, w: t.w * s, h: t.h * s };
+    });
     return {
+      tiles,
       scale: s,
       parcelPath: pathOf(parcelShape.pts),
       fpPath: pathOf(parcelFp),
@@ -529,7 +538,8 @@ export function ScaleVisualizer() {
 
   return (
     <div className="bg-secondary rounded-lg p-3.5">
-      <Tabs defaultValue="2d">
+      {!parcelShape && <DrawOnLand />}
+      <Tabs defaultValue="3d">
         <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
           <div className="text-xs text-muted-foreground font-medium">
             ④ 건축 가능 매스 시각화
@@ -545,8 +555,8 @@ export function ScaleVisualizer() {
             )}
           </div>
           <TabsList>
-            <TabsTrigger value="2d">2D 도면</TabsTrigger>
             <TabsTrigger value="3d">3D 빌드</TabsTrigger>
+            <TabsTrigger value="2d">2D 도면</TabsTrigger>
           </TabsList>
         </div>
 
@@ -664,6 +674,16 @@ export function ScaleVisualizer() {
           정북단면 · NORTH ELEVATION
         </text>
 
+        {/* 실제 지도 */}
+        {parcelPlan && (
+          <>
+            <clipPath id="plan-map"><rect x={10} y={28} width={335} height={322} rx={8} /></clipPath>
+            <g clipPath="url(#plan-map)">
+              {parcelPlan.tiles.map((t) => <image key={t.url} href={t.url} x={t.x} y={t.y} width={t.w + 0.3} height={t.h + 0.3} preserveAspectRatio="none" />)}
+            </g>
+          </>
+        )}
+
         {/* 평면도 */}
         <g>
           <circle
@@ -691,7 +711,7 @@ export function ScaleVisualizer() {
           x={planCx}
           y={ly - 22}
           textAnchor="middle"
-          style={{ fontSize: 9, fontWeight: 500, fill: DANGER }}
+          style={{ fontSize: 9, fontWeight: 600, fill: DANGER, paintOrder: "stroke", stroke: parcelPlan ? "#ffffff" : "none", strokeWidth: 3 }}
         >
           ↑ 정북방향 (인접대지)
         </text>
@@ -702,9 +722,8 @@ export function ScaleVisualizer() {
             </clipPath>
             <path
               d={parcelPlan.parcelPath}
-              className="fill-card stroke-foreground/60"
-              strokeWidth={1}
-              strokeDasharray="4 3"
+              fill="#ffffff" fillOpacity={0.75} stroke="#d6402b"
+              strokeWidth={1.8}
             />
             {/* 합필 구성 필지 경계선 + 지번 라벨 */}
             {parcelPlan.memberOverlays?.map((m, i) => (
@@ -738,8 +757,7 @@ export function ScaleVisualizer() {
               x={planCx}
               y={ly - 6}
               textAnchor="middle"
-              style={{ fontSize: 9 }}
-              className="fill-muted-foreground"
+              style={{ fontSize: 9, fontWeight: 600, fill: "#1f2937", paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 3 }}
             >
               {parcelShape?.isMerged
                 ? `대지경계선 (합필 ${parcelShape.members?.length ?? 0}필지 실형상)`
@@ -793,7 +811,7 @@ export function ScaleVisualizer() {
               x={lx + lotPx - 4}
               y={parcelPlan.sunSvgY - 3}
               textAnchor="end"
-              style={{ fontSize: 8, fill: DANGER }}
+              style={{ fontSize: 8, fill: DANGER, paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 2.5 }}
             >
               사선이격 {fmt(planSunlight.maxSetback, 1)}m
             </text>
@@ -1200,6 +1218,10 @@ export function ScaleVisualizer() {
           return <g>{items}</g>;
         })()}
 
+        {parcelPlan ? (
+          // 실제 도로는 지도에 보인다 — 입력한 도로 폭만 적는다
+          <text x={18} y={343} style={{ fontSize: 9, fontWeight: 600, fill: "#374151", paintOrder: "stroke", stroke: "#ffffff", strokeWidth: 3 }}>전면도로 {roadM}m (입력값) · 지도: 브이월드</text>
+        ) : (<>
         <rect
           x={lx}
           y={ry}
@@ -1237,6 +1259,7 @@ export function ScaleVisualizer() {
         >
           전면도로 {roadM}m
         </text>
+        </>)}
 
         {/* 입면도 — 하늘 + 태양 (남측) */}
         <rect x={372} y={30} width={300} height={baseY - 30} fill="url(#sky-grad)" rx={6} />

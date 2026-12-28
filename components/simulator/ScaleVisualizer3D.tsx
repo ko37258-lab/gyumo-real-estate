@@ -11,7 +11,7 @@ import { useSimulatorStore } from "@/store/simulator";
 import { ZONES } from "@/lib/zones";
 import { FLOOR_HEIGHT_M } from "@/lib/constants";
 import { usePlan, planFromState } from "@/lib/plan/usePlan";
-import { GroundImagery } from "@/components/three/GroundImagery";
+import { GroundImagery, type GroundLayer } from "@/components/three/GroundImagery";
 import {
   requiredSetbackM,
   envelopeProfile,
@@ -38,7 +38,8 @@ import type { PlanFloor } from "@/lib/plan/computePlan";
 import { USE_GROUP_OF, USE_SHORT_LABEL } from "@/lib/building-use";
 import { applyForm, blocksView, buildSteps, floorOutlines, FORM_KEYS, southEdge, type FormKey } from "@/lib/three/buildModel";
 import { BUILD_STYLES } from "@/lib/three/buildStyles";
-import { newClock, secondsPerStep, type BuildClock } from "@/lib/three/buildClock";
+import { INTRO_S, newClock, secondsPerStep, type BuildClock } from "@/lib/three/buildClock";
+import { takeDrawReturn } from "@/lib/drawOnLand";
 import { canRecord, recordCanvas } from "@/lib/three/recordVideo";
 import { BuildingBuild } from "@/components/simulator/build3d/BuildingBuild";
 import { Director } from "@/components/simulator/build3d/Director";
@@ -71,7 +72,7 @@ const PRESETS: Record<PresetKey, [number, number, number]> = {
 
 const PRESET_LABEL: Record<PresetKey, string> = {
   iso: "기본",
-  top: "위에서",
+  top: "위에서(2D)",
   south: "남쪽",
   north: "북쪽",
 };
@@ -84,7 +85,8 @@ export default function ScaleVisualizer3D() {
   const rootShape = useSimulatorStore((st) => st.parcelShape);
   const hasShape = Boolean(rootShape);
   const [showNeighbors, setShowNeighbors] = useState(true);
-  const [showImagery, setShowImagery] = useState(true);
+  const [ground, setGround] = useState<GroundLayer | null>("Base");
+  const [touched, setTouched] = useState(false);
   const [showDims, setShowDims] = useState(true);
   const [selected, setSelected] = useState<number | null>(null);
 
@@ -115,12 +117,12 @@ export default function ScaleVisualizer3D() {
 
   const play = useCallback((from: number) => {
     if (rest.current) { clearTimeout(rest.current); rest.current = null; }
-    clock.set({ total, per: secondsPerStep(total), t: from, playing: true, cine: true, open: false });
+    clock.set({ total, per: secondsPerStep(total), t: from, playing: true, intro: from === 0 && useSimulatorStore.getState().parcelShape ? INTRO_S : 0, cine: true, open: false });
     setOpen(false); setSelected(null); setAutoRotate(false); setT(from); setPlaying(true);
     clock.wake();
   }, [clock, total]);
   const seek = useCallback((v: number) => {
-    clock.set({ t: v, playing: false });
+    clock.set({ t: v, playing: false, intro: 0 });
     queue.current = [];
     setPlaying(false); setT(v); clock.wake();
   }, [clock]);
@@ -150,12 +152,25 @@ export default function ScaleVisualizer3D() {
   }, [play, floor1At, finishRecording]);
 
   // 처음 열면 한 번 지어 보인다(움직임을 줄이는 설정이면 완성된 모습). 값이 바뀌면 완성된 모습을 유지한다
+  // 화면에 들어왔을 때 시작한다 — 위쪽 입력칸을 보는 동안 혼자 다 지어지지 않게
   const started = useRef(false);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const el = canvasBox.current;
+    if (!el) return;
+    if (takeDrawReturn()) el.scrollIntoView({ block: "center" }); // 주소를 넣고 돌아온 사람에게 바로 보여 준다
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { setSeen(true); io.disconnect(); } }, { threshold: 0.35 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
   useEffect(() => {
     const id = setTimeout(() => {
       if (!started.current) {
+        if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          if (!seen) return;
+          started.current = true; play(0); return;
+        }
         started.current = true;
-        if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) { play(0); return; }
       }
       if (clock.total !== total || !clock.playing) {
         const keep = clock.playing;
@@ -164,15 +179,20 @@ export default function ScaleVisualizer3D() {
       }
     }, 0);
     return () => clearTimeout(id);
-  }, [total, clock, play]);
+  }, [total, clock, play, seen]);
   useEffect(() => () => { if (rest.current) clearTimeout(rest.current); if (recording.current) { void recording.current.stop(); recording.current = null; } }, []);
 
-  const pickForm = (f: FormKey) => { queue.current = []; useSimulatorStore.getState().setBuildForm(f); play(Math.max(0, floor1At - 1)); };
+  // 위에서 고르면 그려지는 곳이 화면에 들어오게 한다
+  const show = () => canvasBox.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  const pickForm = (f: FormKey) => { show(); queue.current = []; useSimulatorStore.getState().setBuildForm(f); play(Math.max(0, floor1At - 1)); };
   const playThree = () => { queue.current = FORM_KEYS.slice(1); useSimulatorStore.getState().setBuildForm(FORM_KEYS[0]); play(0); };
 
   // 녹화 글씨는 그리는 순간의 값을 읽는다
   const caption = useRef(() => ({ top: "", sub: "", step: "", detail: "" }));
-  const stepNow = steps[Math.min(steps.length - 1, Math.max(0, Math.ceil(t - 1e-6)))];
+  const onLand = playing && t === 0 && rootShape;
+  const stepNow = onLand
+    ? { label: "실제 땅 위치", detail: `대지 ${plan.lotSqm.toLocaleString("ko-KR", { maximumFractionDigits: 1 })}㎡ · 지적도 경계` }
+    : steps[Math.min(steps.length - 1, Math.max(0, Math.ceil(t - 1e-6)))];
   const headline = `${USE_SHORT_LABEL[usage]} · ${look.name}`;
   useEffect(() => {
     caption.current = () => ({ top: address || "건축 가능 규모 검토", sub: headline, step: stepNow.label, detail: stepNow.detail });
@@ -246,13 +266,14 @@ export default function ScaleVisualizer3D() {
         looks={looks}
         plan={plan}
         disabled={recBusy}
-        onUse={(c) => { queue.current = []; useSimulatorStore.getState().setParkingUsage(c); play(0); }}
+        onUse={(c) => { show(); queue.current = []; useSimulatorStore.getState().setParkingUsage(c); play(0); }}
         onForm={pickForm}
       />
 
       <div
         ref={canvasBox}
-        className="relative"
+        className="relative scroll-my-3 cursor-grab active:cursor-grabbing"
+        onPointerDown={() => setTouched(true)}
         style={{
           height: isMobile ? 420 : 560,
           background: "linear-gradient(180deg, #cfe3f5 0%, #e8eee6 55%, #f5f3ee 100%)",
@@ -273,7 +294,7 @@ export default function ScaleVisualizer3D() {
               autoRotate={autoRotate}
               showGrid={!isMobile}
               showNeighbors={showNeighbors}
-              showImagery={showImagery}
+              ground={ground}
               sun={sun}
               sunPath={sunPath}
               quality={isMobile ? "low" : "high"}
@@ -296,6 +317,24 @@ export default function ScaleVisualizer3D() {
             {sel ? `바닥 ${Math.round(sel.areaSqm).toLocaleString("ko-KR")}㎡ · 층고 ${sel.storyHeightM}m · 이 층까지 높이 ${sel.topM.toFixed(1)}m` : stepNow.detail}
           </div>
         </div>
+        {/* 바닥 바꾸기 — 실제 필지가 있을 때 */}
+        {hasShape && !recBusy && (
+          <div className="absolute bottom-2.5 left-2.5 flex overflow-hidden rounded-md border border-black/15 bg-white text-[12px] font-bold text-neutral-800 shadow">
+            {([["Base", "지도"], ["Satellite", "위성사진"]] as [GroundLayer, string][]).map(([k, label]) => (
+              <button key={k} type="button" aria-pressed={ground === k} onClick={() => setGround(ground === k ? null : k)} className={`h-9 px-3 ${ground === k ? "bg-neutral-800 text-white" : ""}`}>{label}</button>
+            ))}
+          </div>
+        )}
+        {!recBusy && (
+          <button type="button" aria-pressed={autoRotate}
+            onClick={() => { clock.set({ cine: false }); setAutoRotate((v) => !v); }}
+            className={`absolute bottom-2.5 right-2.5 flex h-9 items-center gap-1 rounded-md border border-black/15 px-3 text-[12px] font-bold shadow ${autoRotate ? "bg-neutral-800 text-white" : "bg-white text-neutral-800"}`}>
+            <Icon name="refresh" /> {autoRotate ? "그만 돌리기" : "돌려 보기"}
+          </button>
+        )}
+        {!touched && !recBusy && (
+          <div className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1.5 text-[12px] font-semibold whitespace-nowrap text-white">끌면 돌아갑니다</div>
+        )}
         {recBusy && (
           <div className="absolute right-2.5 bottom-2.5 flex items-center gap-2 rounded-md bg-red-700 px-3 py-2 text-[12px] font-bold text-white">
             영상 만드는 중
@@ -328,7 +367,7 @@ export default function ScaleVisualizer3D() {
               <button type="button" className={chip} onClick={() => save(true, true)}>세로 · 3가지</button>
             </div>
             <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-              처음부터 지어지는 모습을 그대로 녹화해 이 기기에 저장합니다. 약 {Math.round(total * secondsPerStep(total) + 2)}초(3가지는 더 길게) 걸리니 이 화면을 켜 두세요.
+              처음부터 지어지는 모습을 그대로 녹화해 이 기기에 저장합니다. 약 {Math.round(total * secondsPerStep(total) + 2 + (hasShape ? INTRO_S : 0))}초(3가지는 더 길게) 걸리니 이 화면을 켜 두세요.
             </p>
           </div>
         )}
@@ -348,11 +387,9 @@ export default function ScaleVisualizer3D() {
         {hasShape && (
           <>
             <Button size="xs" variant={showNeighbors ? "secondary" : "ghost"} onClick={() => setShowNeighbors((v) => !v)} className="text-[11px]"><Icon name="neighborhood" /> 주변 건물</Button>
-            <Button size="xs" variant={showImagery ? "secondary" : "ghost"} onClick={() => setShowImagery((v) => !v)} className="text-[11px]"><Icon name="globe" /> 위성사진</Button>
           </>
         )}
         <Button size="xs" variant={shadowMode ? "secondary" : "ghost"} onClick={() => setShadowMode((v) => !v)} className="text-[11px]"><Icon name="star" /> 그림자</Button>
-        <Button size="xs" variant={autoRotate ? "secondary" : "ghost"} disabled={recBusy} onClick={() => setAutoRotate((v) => !v)} className="text-[11px]"><Icon name="refresh" /> 자동 회전</Button>
       </div>
       {shadowMode && (
         <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 border-t border-border bg-amber-50/60 dark:bg-amber-950/20">
@@ -382,7 +419,7 @@ const Scene = memo(function Scene({
   autoRotate,
   showGrid,
   showNeighbors,
-  showImagery,
+  ground,
   sun,
   sunPath,
   quality,
@@ -399,7 +436,7 @@ const Scene = memo(function Scene({
   autoRotate: boolean;
   showGrid: boolean;
   showNeighbors: boolean;
-  showImagery: boolean;
+  ground: GroundLayer | null;
   sun: { vec: [number, number, number]; altitudeDeg: number } | null;
   sunPath: SunPathData | null;
   quality: "high" | "low";
@@ -516,7 +553,7 @@ const Scene = memo(function Scene({
       <Director clock={clock} heightM={heightM} lotSide={viewSide} floor1At={floor1At} onTime={onTime} onEnd={onEnd} />
       <CameraRig preset={preset} tick={presetTick} autoRotate={autoRotate} heightM={heightM} lotSide={viewSide} clock={clock} />
 
-      {showGrid && !(showImagery && parcelShape) && (
+      {showGrid && !(ground && parcelShape) && (
         <Grid
           args={[200, 200]}
           cellSize={1}
@@ -539,11 +576,11 @@ const Scene = memo(function Scene({
       </mesh>
 
       {/* <Icon name="globe" /> 위성 바닥 + <Icon name="neighborhood" /> 주변 건물 — 실형상(경위도 중심)이 있을 때만 */}
-      {parcelShape && showImagery && (
+      {parcelShape && ground && (
         <>
-          <GroundImagery centerLon={parcelShape.centerLon} centerLat={parcelShape.centerLat} halfM={190} hole y={-0.35} />
+          <GroundImagery centerLon={parcelShape.centerLon} centerLat={parcelShape.centerLat} halfM={190} hole y={-0.35} layer={ground} />
           {/* 가까운 곳은 더 또렷한 사진을 겹친다. 못 받으면 아래 사진이 보인다 */}
-          <GroundImagery centerLon={parcelShape.centerLon} centerLat={parcelShape.centerLat} halfM={90} hole zoom={19} y={-0.08} />
+          <GroundImagery centerLon={parcelShape.centerLon} centerLat={parcelShape.centerLat} halfM={ground === "Base" ? 135 : 90} hole zoom={19} y={-0.08} layer={ground} />
         </>
       )}
       {parcelShape && showNeighbors && <Neighborhood shape={parcelShape} heightM={heightM} />}
@@ -1324,11 +1361,8 @@ function ParcelLot({ shape }: { shape: ParcelShape }) {
       </mesh>
       <Line
         points={outline}
-        color="#6b6357"
-        lineWidth={1.6}
-        dashed
-        dashSize={1.2}
-        gapSize={0.8}
+        color="#d6402b"
+        lineWidth={3}
       />
       {/* 합필 구성 필지 경계선 (union 형상일 때만, 파란 점선) */}
       {shape.members?.map((m, i) => (

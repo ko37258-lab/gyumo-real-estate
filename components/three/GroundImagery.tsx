@@ -23,7 +23,9 @@ interface GroundTileSpec {
   h: number;
 }
 
-function groundTiles(centerLon: number, centerLat: number, halfM: number, Z = 18): GroundTileSpec[] {
+export type GroundLayer = "Satellite" | "Base";
+
+export function groundTiles(centerLon: number, centerLat: number, halfM: number, Z = 18, layer: GroundLayer = "Satellite"): GroundTileSpec[] {
   const n = 2 ** Z;
   const latR = (centerLat * Math.PI) / 180;
   const xf = ((centerLon + 180) / 360) * n;
@@ -53,7 +55,7 @@ function groundTiles(centerLon: number, centerLat: number, halfM: number, Z = 18
       const cy = (yTop + yBot) / 2;
       if (Math.abs(cx) - (x2 - x1) / 2 > halfM || Math.abs(cy) - (yTop - yBot) / 2 > halfM) continue;
       out.push({
-        url: `/api/tile/Satellite/${Z}/${ty}/${tx}`,
+        url: `/api/tile/${layer}/${Z}/${ty}/${tx}`,
         cx,
         cy,
         w: x2 - x1,
@@ -71,6 +73,7 @@ export function GroundImagery({
   hole = false,
   zoom = 18,
   y = -0.15,
+  layer = "Satellite",
 }: {
   centerLon: number;
   centerLat: number;
@@ -80,16 +83,25 @@ export function GroundImagery({
   /** 확대 단계(19 가 가장 또렷) 와 놓는 높이 */
   zoom?: number;
   y?: number;
+  /** 위성사진 또는 일반 지도 */
+  layer?: GroundLayer;
 }) {
   const tiles = useMemo(
-    () => groundTiles(centerLon, centerLat, halfM, zoom),
-    [centerLon, centerLat, halfM, zoom],
+    () => groundTiles(centerLon, centerLat, halfM, zoom, layer),
+    [centerLon, centerLat, halfM, zoom, layer],
   );
   return (
     <group>
       {tiles.map((t) => (
         <GroundTile key={t.url} spec={t} hole={hole} y={y} />
       ))}
+      {/* 사진·지도는 제 색 그대로 두고, 건물 그림자만 위에 얹는다 */}
+      {hole && (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, y + 0.02, 0]} receiveShadow>
+          <planeGeometry args={[halfM * 2, halfM * 2]} />
+          <shadowMaterial transparent opacity={0.28} depthWrite={false} stencilWrite stencilRef={1} stencilFunc={THREE.NotEqualStencilFunc} />
+        </mesh>
+      )}
     </group>
   );
 }
@@ -130,7 +142,11 @@ function GroundTile({ spec, hole, y }: { spec: GroundTileSpec; hole: boolean; y:
       receiveShadow
     >
       <planeGeometry args={[spec.w, spec.h]} />
-      <meshStandardMaterial map={tex} roughness={1} emissive="#ffffff" emissiveMap={tex} emissiveIntensity={hole ? 0.95 : 0} stencilWrite={hole} stencilRef={1} stencilFunc={hole ? THREE.NotEqualStencilFunc : THREE.AlwaysStencilFunc} />
+      {hole ? (
+        <meshBasicMaterial map={tex} toneMapped={false} stencilWrite stencilRef={1} stencilFunc={THREE.NotEqualStencilFunc} />
+      ) : (
+        <meshStandardMaterial map={tex} roughness={1} />
+      )}
     </mesh>
   );
 }

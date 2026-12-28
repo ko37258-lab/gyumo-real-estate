@@ -15,6 +15,7 @@ const MapPicker = dynamic(() => import("@/components/simulator/MapPickerAuto"), 
     </div>
   ),
 });
+import { cancelDraw, finishDrawOnLand, isDrawPending } from "@/lib/drawOnLand";
 import { useSimulatorStore } from "@/store/simulator";
 import { useLandInfoStore } from "@/store/landinfo";
 import { useHistoryStore } from "@/store/history";
@@ -276,6 +277,7 @@ export function LandLookup({
 
   // 크레딧 체크 (클라이언트 사전 검사)
     if (usage !== null && usage.isLoggedIn && !usage.allowed) {
+      cancelDraw();
       setError(creditMessage);
       return;
     }
@@ -336,6 +338,7 @@ export function LandLookup({
       if (usage?.isLoggedIn && !landFailed) {
         const incRes = await fetch("/api/usage", { method: "POST" });
         if (incRes.status === 429) {
+          cancelDraw();
           setError(creditMessage);
           setUsage((prev) => prev ? { ...prev, allowed: false, remaining: 0, credits: 0 } : prev);
           return;
@@ -670,7 +673,9 @@ export function LandLookup({
         });
         // 비용 탭 수량(지상·지하·주차)은 lib/plan/finance 가 규모검토에 자동 연결 — 여기서 덮어쓰지 않는다
       }
+      finishDrawOnLand();
     } catch (e) {
+      cancelDraw();
       setError(e instanceof Error ? e.message : "조회 실패");
     } finally {
       setLoading(false);
@@ -717,6 +722,9 @@ export function LandLookup({
       // 새로고침할 때마다 다시 조회돼 크레딧이 또 나가지 않게, 한 번 쓴 주소는 주소창에서 지운다
       window.history.replaceState(window.history.state, "", window.location.pathname);
       // 렌더 사이클 밖에서 조회 시작 (effect 내 동기 setState 회피)
+      setTimeout(() => void onLookup(addr), 0);
+    } else if (isDrawPending()) {
+      // 「땅 위에 그리기」로 온 사람 — 로그인 화면으로 보내거나 크레딧 부족을 알린다
       setTimeout(() => void onLookup(addr), 0);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

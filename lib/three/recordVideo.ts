@@ -23,8 +23,8 @@ export function recordCanvas(src: HTMLCanvasElement, tall: boolean, caption: () 
     g.fillStyle = "#ffd98a"; fit(c.sub, 38, W - pad * 2); g.fillText(c.sub, pad, 154);
     g.fillStyle = "#fff"; fit(c.step, 84, W - pad * 2, 900); g.fillText(c.step, pad, H - 170);
     fit(c.detail, 38, W - pad * 2, 500); g.fillText(c.detail, pad, H - 112);
-    g.fillStyle = "rgba(255,255,255,.75)"; fit("규모검토 예시 그림입니다. 실제 설계·허가와 다를 수 있습니다. 위성사진: 브이월드", 24, W - pad * 2, 400);
-    g.fillText("규모검토 예시 그림입니다. 실제 설계·허가와 다를 수 있습니다. 위성사진: 브이월드", pad, H - 52);
+    g.fillStyle = "rgba(255,255,255,.75)"; fit("규모검토 예시 그림입니다. 실제 설계·허가와 다를 수 있습니다. 지도: 브이월드", 24, W - pad * 2, 400);
+    g.fillText("규모검토 예시 그림입니다. 실제 설계·허가와 다를 수 있습니다. 지도: 브이월드", pad, H - 52);
     raf = requestAnimationFrame(draw);
   };
   draw();
