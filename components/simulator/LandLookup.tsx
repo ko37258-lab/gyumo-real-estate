@@ -269,7 +269,8 @@ export function LandLookup({
 
     // 로그인 체크
     if (usage !== null && !usage.isLoggedIn) {
-      window.location.href = "/login?redirect=/simulator";
+      // 조회하려던 주소를 들고 갔다 온다 — 로그인 뒤 딥링크로 돌아와 바로 조회된다
+      window.location.href = `/login?redirect=${encodeURIComponent(`/simulator?address=${encodeURIComponent(q)}`)}`;
       return;
     }
 
@@ -713,6 +714,8 @@ export function LandLookup({
     if (!addr) return;
     setAddress(addr);
     if (usage.isLoggedIn && usage.allowed) {
+      // 새로고침할 때마다 다시 조회돼 크레딧이 또 나가지 않게, 한 번 쓴 주소는 주소창에서 지운다
+      window.history.replaceState(window.history.state, "", window.location.pathname);
       // 렌더 사이클 밖에서 조회 시작 (effect 내 동기 setState 회피)
       setTimeout(() => void onLookup(addr), 0);
     }
