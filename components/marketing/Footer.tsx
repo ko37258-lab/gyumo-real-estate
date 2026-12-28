@@ -38,7 +38,7 @@ export function Footer() {
           </ul>
         </div>
       </div>
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 mt-8 pt-6 border-t border-border flex flex-col sm:flex-row gap-2 justify-between text-[11px] text-muted-foreground/80">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 mt-8 pt-6 border-t border-border flex flex-col sm:flex-row gap-2 justify-between text-[11px] text-muted-foreground">
         <span>© 2026 미스터홈즈 (미스터홈즈) FC. All rights reserved.</span>
         <span>
           본 결과는 참고용입니다. 실시설계 전 건축사·인허가 사전협의 필수.

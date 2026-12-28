@@ -69,7 +69,7 @@ export default function SimulatorPage() {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0 ml-auto">
+          <div className="flex flex-wrap items-center justify-end gap-2 sm:shrink-0 ml-auto">
             <OnePagerDialog />
             <ReportDialog />
             <ThemeQuickToggle />
@@ -189,7 +189,7 @@ function StepTrigger({
       className="
         group relative flex items-center justify-start gap-3 px-3 md:px-4 py-3 rounded-xl
         bg-card border-2 transition-all duration-200 min-h-[3.5rem]
-        aria-[selected=false]:opacity-60 aria-[selected=false]:border-border
+        aria-[selected=false]:opacity-90 aria-[selected=false]:border-border
         aria-[selected=false]:hover:opacity-100 aria-[selected=false]:hover:border-foreground/30
         data-active:border-[var(--info)] data-active:shadow-lg
         data-active:bg-gradient-to-br data-active:from-card data-active:to-[var(--info-bg)]
@@ -197,10 +197,10 @@ function StepTrigger({
     >
       <span
         className="
-          flex-shrink-0 w-9 h-9 rounded-full text-white text-base font-bold
+          flex-shrink-0 w-9 h-9 rounded-full text-[var(--info-foreground)] text-base font-bold
           flex items-center justify-center transition-colors
           group-data-active:bg-[var(--info)]
-          group-aria-[selected=false]:bg-muted-foreground/60
+          group-aria-[selected=false]:bg-muted-foreground group-aria-[selected=false]:text-[var(--background)]
         "
       >
         {step}

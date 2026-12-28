@@ -23,8 +23,7 @@ interface GroundTileSpec {
   h: number;
 }
 
-function groundTiles(centerLon: number, centerLat: number, halfM: number): GroundTileSpec[] {
-  const Z = 18;
+function groundTiles(centerLon: number, centerLat: number, halfM: number, Z = 18): GroundTileSpec[] {
   const n = 2 ** Z;
   const latR = (centerLat * Math.PI) / 180;
   const xf = ((centerLon + 180) / 360) * n;
@@ -69,25 +68,33 @@ export function GroundImagery({
   centerLon,
   centerLat,
   halfM = 190,
+  hole = false,
+  zoom = 18,
+  y = -0.15,
 }: {
   centerLon: number;
   centerLat: number;
   halfM?: number;
+  /** 터파기 구멍(스텐실 1) 자리를 비운다 */
+  hole?: boolean;
+  /** 확대 단계(19 가 가장 또렷) 와 놓는 높이 */
+  zoom?: number;
+  y?: number;
 }) {
   const tiles = useMemo(
-    () => groundTiles(centerLon, centerLat, halfM),
-    [centerLon, centerLat, halfM],
+    () => groundTiles(centerLon, centerLat, halfM, zoom),
+    [centerLon, centerLat, halfM, zoom],
   );
   return (
     <group>
       {tiles.map((t) => (
-        <GroundTile key={t.url} spec={t} />
+        <GroundTile key={t.url} spec={t} hole={hole} y={y} />
       ))}
     </group>
   );
 }
 
-function GroundTile({ spec }: { spec: GroundTileSpec }) {
+function GroundTile({ spec, hole, y }: { spec: GroundTileSpec; hole: boolean; y: number }) {
   const [tex, setTex] = useState<THREE.Texture | null>(null);
   const invalidate = useThree((st) => st.invalidate);
 
@@ -119,11 +126,11 @@ function GroundTile({ spec }: { spec: GroundTileSpec }) {
   return (
     <mesh
       rotation={[-Math.PI / 2, 0, 0]}
-      position={[spec.cx, -0.15, -spec.cy]}
+      position={[spec.cx, y, -spec.cy]}
       receiveShadow
     >
       <planeGeometry args={[spec.w, spec.h]} />
-      <meshStandardMaterial map={tex} roughness={1} />
+      <meshStandardMaterial map={tex} roughness={1} emissive="#ffffff" emissiveMap={tex} emissiveIntensity={hole ? 0.95 : 0} stencilWrite={hole} stencilRef={1} stencilFunc={hole ? THREE.NotEqualStencilFunc : THREE.AlwaysStencilFunc} />
     </mesh>
   );
 }

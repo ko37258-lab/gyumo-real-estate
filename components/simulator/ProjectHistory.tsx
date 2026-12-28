@@ -198,7 +198,7 @@ export function ProjectHistory() {
           {expanded ? "접기 ∧" : `${sorted.length - 5}건 더보기 ∨`}
         </button>
       )}
-      <div className="mt-1 text-[9px] text-muted-foreground/80">
+      <div className="mt-1 text-[10px] text-muted-foreground">
         ※ 이력은 내 계정에 저장되어 어느 기기에서 로그인해도 보입니다. 항목 클릭
         시 재조회되며 조회 1회가 차감됩니다.
       </div>

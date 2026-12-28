@@ -5,6 +5,9 @@
 @import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700;800&display=swap");
 
 :root {
+  /* 글씨로 쓰는 강조색 — 밝은 바탕용 / 어두운 바탕용 (대비 4.5 이상) */
+  --accent-text: #8a6500;
+  --accent-on-dark: #ffcf0d;
   --homes-gold: #ffcf0d;
   --homes-gold-30: rgba(255, 207, 13, 0.3);
   --homes-gold-50: rgba(255, 207, 13, 0.5);
@@ -37,10 +40,13 @@
 }
 
 html[data-theme="toss"] {
+  /* 글씨로 쓰는 강조색 — 밝은 바탕용 / 어두운 바탕용 (대비 4.5 이상) */
+  --accent-text: #1b64da;
+  --accent-on-dark: #8cbcff;
   --homes-gold: #3182f6;
   --homes-gold-30: rgba(49, 130, 246, 0.25);
   --homes-gold-50: rgba(49, 130, 246, 0.45);
-  --accent-contrast: #fff;
+  --accent-contrast: #061222;
   --homes-navy: #0b1f3a;
   --deep-bg: #0b1f3a;
   --heading-color: #0b1f3a;
@@ -54,10 +60,13 @@ html[data-theme="toss"] {
 }
 
 html[data-theme="claude"] {
+  /* 글씨로 쓰는 강조색 — 밝은 바탕용 / 어두운 바탕용 (대비 4.5 이상) */
+  --accent-text: #a34c1c;
+  --accent-on-dark: #f0a77f;
   --homes-gold: #d97745;
   --homes-gold-30: rgba(217, 119, 69, 0.26);
   --homes-gold-50: rgba(217, 119, 69, 0.48);
-  --accent-contrast: #fff;
+  --accent-contrast: #1c140e;
   --homes-navy: #2f241d;
   --deep-bg: #2f241d;
   --heading-color: #2f241d;
@@ -75,6 +84,9 @@ html[data-theme="claude"] {
 }
 
 html[data-theme="stripe"] {
+  /* 글씨로 쓰는 강조색 — 밝은 바탕용 / 어두운 바탕용 (대비 4.5 이상) */
+  --accent-text: #5148e5;
+  --accent-on-dark: #aaa5ff;
   --homes-gold: #635bff;
   --homes-gold-30: rgba(99, 91, 255, 0.24);
   --homes-gold-50: rgba(99, 91, 255, 0.46);
@@ -92,6 +104,9 @@ html[data-theme="stripe"] {
 }
 
 html[data-theme="dark"] {
+  /* 글씨로 쓰는 강조색 — 밝은 바탕용 / 어두운 바탕용 (대비 4.5 이상) */
+  --accent-text: #ffcf0d;
+  --accent-on-dark: #ffcf0d;
   color-scheme: dark;
   --homes-gold: #ffcf0d;
   --homes-gold-30: rgba(255, 207, 13, 0.28);
@@ -449,7 +464,7 @@ input {
 }
 
 .main-nav a:hover {
-  color: var(--homes-gold);
+  color: var(--accent-on-dark);
 }
 
 .main-nav a.is-active {
@@ -602,7 +617,7 @@ input {
 .hero-eyebrow strong,
 .eyebrow,
 .ask-heading p {
-  color: var(--homes-gold);
+  color: var(--accent-text);
   text-transform: uppercase;
   letter-spacing: 0.1em;
 }
@@ -623,7 +638,7 @@ input {
 }
 
 .hero h1 span {
-  color: var(--homes-gold);
+  color: var(--accent-on-dark);
 }
 
 .hero-content p {
@@ -664,7 +679,7 @@ input {
 }
 
 .ghost-link:hover {
-  color: var(--homes-gold);
+  color: var(--accent-on-dark);
 }
 
 .hero-credit {
@@ -784,7 +799,7 @@ input {
   justify-content: center;
   margin-bottom: 18px;
   background: var(--deep-bg);
-  color: var(--homes-gold);
+  color: var(--accent-on-dark);
   font-size: 15px;
   font-weight: 800;
 }
@@ -822,7 +837,7 @@ input {
 .tier-card .level {
   display: block;
   margin-bottom: 6px;
-  color: var(--homes-gold);
+  color: var(--accent-text);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -929,7 +944,7 @@ input {
   min-width: 24px;
   padding-top: 2px;
   flex: 0 0 auto;
-  color: var(--homes-gold);
+  color: var(--accent-text);
   font-size: 13px;
   font-weight: 800;
 }
@@ -999,7 +1014,7 @@ input {
 
 .compare-card p {
   margin: 0 0 10px;
-  color: var(--homes-gold);
+  color: var(--accent-text);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.1em;
@@ -1219,7 +1234,7 @@ input {
   align-items: center;
   justify-content: center;
   background: var(--deep-bg);
-  color: var(--homes-gold);
+  color: var(--accent-on-dark);
   font-size: 13px;
   font-weight: 800;
 }
@@ -1259,7 +1274,7 @@ input {
 .facility-actions button.active-to {
   border-color: var(--heading-color);
   background: var(--deep-bg);
-  color: var(--homes-gold);
+  color: var(--accent-on-dark);
 }
 
 .change-result {
@@ -1446,7 +1461,7 @@ input {
   border-radius: 9999px;
   padding: 4px 9px;
   background: var(--deep-bg);
-  color: var(--homes-gold);
+  color: var(--accent-on-dark);
   font-size: 12px;
   font-weight: 800;
 }
@@ -1485,7 +1500,7 @@ input {
 .case-title span {
   display: inline-block;
   margin-bottom: 7px;
-  color: var(--homes-gold);
+  color: var(--accent-on-dark);
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.1em;
@@ -1825,7 +1840,7 @@ input {
   border-radius: 9999px;
   padding: 7px 12px;
   background: rgba(255, 255, 255, 0.08);
-  color: var(--homes-gold);
+  color: var(--accent-on-dark);
   font-size: 12.5px;
   font-weight: 900;
 }
@@ -2113,7 +2128,7 @@ input {
 
 .compass-nav button:hover span,
 .compass-nav button.is-active span {
-  color: color-mix(in srgb, var(--accent-contrast) 72%, transparent);
+  color: color-mix(in srgb, var(--accent-contrast) 100%, transparent);
 }
 
 .compass-panel {
@@ -2132,7 +2147,7 @@ input {
 .compass-hero p,
 .compass-section-head p {
   margin: 0 0 8px;
-  color: var(--homes-gold);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 900;
   letter-spacing: 0.1em;
@@ -2293,7 +2308,7 @@ input {
   border-radius: 9999px;
   padding: 3px 8px;
   background: var(--deep-bg);
-  color: var(--homes-gold);
+  color: var(--accent-on-dark);
   font-size: 11.5px;
   font-weight: 900;
 }
@@ -2393,7 +2408,7 @@ input {
 
 .compass-subhead p {
   margin: 0 0 6px;
-  color: var(--homes-gold);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 900;
   letter-spacing: 0.08em;
@@ -2440,7 +2455,7 @@ input {
 
 .compass-threshold b {
   flex: 0 0 auto;
-  color: var(--homes-gold);
+  color: var(--accent-text);
   font-weight: 900;
 }
 
@@ -2454,7 +2469,7 @@ input {
 
 .compass-summary-grid p {
   margin: 0 0 8px;
-  color: var(--homes-gold);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 900;
 }
@@ -2480,7 +2495,7 @@ input {
   align-items: center;
   justify-content: center;
   background: var(--deep-bg);
-  color: var(--homes-gold);
+  color: var(--accent-on-dark);
   font-size: 13px;
   font-weight: 900;
 }
@@ -2718,7 +2733,7 @@ input {
   justify-content: center;
   flex: 0 0 auto;
   background: var(--deep-bg);
-  color: var(--homes-gold);
+  color: var(--accent-on-dark);
   font-weight: 800;
 }
 
@@ -2911,7 +2926,7 @@ input {
 .chat-disclaimer {
   max-width: 680px;
   margin: 18px auto 0;
-  color: rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.68);
   text-align: center;
   font-size: 13px;
   line-height: 1.6;
@@ -2941,13 +2956,13 @@ input {
 
 .footer-brand span:not(.brand-mark) {
   display: block;
-  color: rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.68);
   font-size: 12.5px;
 }
 
 .site-footer p {
   margin: 0;
-  color: rgba(255, 255, 255, 0.4);
+  color: rgba(255, 255, 255, 0.68);
   font-size: 12.5px;
   line-height: 1.6;
 }
@@ -3360,8 +3375,17 @@ input {
    삐져나가 페이지 전체에 가로 스크롤이 생겼다(768px에서 954px).
    모바일 동작을 건드리지 않도록 이 구간만 지정한다. */
 @media (min-width: 761px) and (max-width: 980px) {
+  /* 메뉴가 두 줄이 되므로 높이를 풀어 준다. 64px 로 묶어 두면 흰 글씨 메뉴가
+     남색 띠 밖(흰 바탕)으로 밀려나 안 보인다 (2026-12-28). */
   .site-header .header-row {
     flex-wrap: wrap;
+    height: auto;
+    padding-top: 12px;
+    padding-bottom: 10px;
+    row-gap: 10px;
+  }
+  section[id] {
+    scroll-margin-top: 124px;
   }
   .main-nav {
     width: 100%;
@@ -3377,4 +3401,33 @@ input {
     white-space: nowrap;
     flex: 0 0 auto;
   }
+}
+
+/* ── 글씨 대비 보정 (2026-12-28) ── */
+.hero-eyebrow strong,
+.ask-heading p,
+.compass-hero p {
+  color: var(--accent-on-dark);
+}
+.chat-header .chat-avatar {
+  color: var(--accent-on-dark);
+}
+.chat-status {
+  color: #047857 !important;
+}
+.permit-direction {
+  color: #b91c1c;
+}
+html[data-theme="dark"] .chat-status {
+  color: var(--success) !important;
+}
+html[data-theme="dark"] .permit-direction {
+  color: #fca5a5;
+}
+html[data-theme="dark"] .report-direction {
+  color: #93c5fd;
+}
+/* 다크 스타일 — 시설군 고유색은 너무 짙어 글씨로 못 쓴다. 색 구분은 카드 테두리가 맡는다 */
+html[data-theme="dark"] .threshold-card strong {
+  color: var(--fg-default) !important;
 }

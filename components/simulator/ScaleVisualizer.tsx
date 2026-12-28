@@ -546,7 +546,7 @@ export function ScaleVisualizer() {
           </div>
           <TabsList>
             <TabsTrigger value="2d">2D 도면</TabsTrigger>
-            <TabsTrigger value="3d">3D 360°</TabsTrigger>
+            <TabsTrigger value="3d">3D 빌드</TabsTrigger>
           </TabsList>
         </div>
 

@@ -11,6 +11,7 @@ import { resolveAreaPerSpace } from "@/lib/parking-regions";
 import type { ParkingMode } from "@/lib/calc/parking";
 import { DEFAULT_SUNLIGHT_RULE, sunlightRuleForDate, todayYmd, type SunlightRule } from "@/lib/calc/sunlight";
 import { SQM_PER_PYEONG } from "@/lib/utils/area";
+import type { FormKey } from "@/lib/three/buildModel";
 import type { ParcelShape } from "@/lib/geo/parcel";
 import { findOrdinanceLimit, type OrdinanceLimit } from "@/lib/ordinance-db";
 import { limitsWithSettlement, settlementDensity, type SettlementRule } from "@/lib/settlement";
@@ -152,6 +153,9 @@ type SimulatorState = {
   setParkingGroundRatio: (v: number) => void;
   setParkingUnitArea: (v: number) => void;
   setParkingPilotiMode: (v: boolean) => void;
+  /** 3D 빌드에서 고른 모양(스타일 3가지) — 숫자에는 영향이 없다 */
+  buildForm: FormKey;
+  setBuildForm: (f: FormKey) => void;
   setCapture3D: (fn: (() => string) | null) => void;
   setParcelShape: (shape: ParcelShape | null) => void;
   setSchematicUnitSqm: (v: number) => void;
@@ -323,6 +327,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => ({
   setIsCBD: (v) => set({ isCBD: v }),
 
   // 주차장 — 용도 변경 시 해당 지자체(미조회 시 서울) 기준값으로 user-editable 필드 리셋
+  buildForm: "basic",
+  setBuildForm: (f) => set({ buildForm: f }),
   setParkingUsage: (code) => {
     const s = PARKING_STANDARDS[code];
     const next: Partial<SimulatorState> = { parkingUsage: code };

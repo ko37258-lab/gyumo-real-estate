@@ -4,7 +4,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Icon } from '@/components/ui/icon'
 import { Html, OrbitControls, Grid, Text, Line, Edges, Billboard, Environment } from "@react-three/drei";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Button } from "@/components/ui/button";
 import { useSimulatorStore } from "@/store/simulator";
@@ -24,19 +24,9 @@ import {
   SEASON_LABEL,
   type SunSeason,
 } from "@/lib/calc/sunPosition";
-import {
-  calcArea,
-  calcProgressive,
-  calcTieredHousehold,
-  groundParkingSqm,
-} from "@/lib/calc/parking";
-import { calculateGroundParking } from "@/lib/calc/groundParking";
-import { PARKING_STANDARDS } from "@/lib/parking-standards";
-import { getUseStyle } from "@/lib/building-use";
 import { calculateSchematic, RESIDENTIAL_USAGES } from "@/lib/calc/schematic";
 import {
   scalePolygon,
-  clipPolygonBelowY,
   polygonBounds,
   lonLatToLocal,
   lonLatRingToLocalAt,
@@ -44,15 +34,22 @@ import {
   type ParcelShape,
   type Pt,
 } from "@/lib/geo/parcel";
+import type { PlanFloor } from "@/lib/plan/computePlan";
+import { USE_GROUP_OF, USE_SHORT_LABEL } from "@/lib/building-use";
+import { applyForm, blocksView, buildSteps, floorOutlines, FORM_KEYS, southEdge, type FormKey } from "@/lib/three/buildModel";
+import { BUILD_STYLES } from "@/lib/three/buildStyles";
+import { newClock, secondsPerStep, type BuildClock } from "@/lib/three/buildClock";
+import { canRecord, recordCanvas } from "@/lib/three/recordVideo";
+import { BuildingBuild } from "@/components/simulator/build3d/BuildingBuild";
+import { Director } from "@/components/simulator/build3d/Director";
+import { BuildPicker } from "@/components/simulator/build3d/BuildPicker";
 
 const DANGER = "#E24B4A";
-const PARKING_COLOR = "#9CA3AF";
-const PARKING_EDGE = "#4B5563";
 const ROAD_COLOR = "#8B8D91";
 const LOT_COLOR = "#fbfaf6";
-const GLASS_COLOR = "#9CC3E5";
+/** 터파기 구멍 — 구멍 자리표(스텐실 1)가 있는 곳은 그리지 않는다 */
+const HOLE = { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc } as const;
 const NEIGHBOR_TINTS = ["#f4f2ec", "#efede6", "#f7f5f0", "#ebe9e2", "#f2efe8"];
-const CAR_COLORS = ["#DC2626", "#2563EB", "#F1F5F9", "#64748B", "#0F766E", "#D97706", "#1E293B"];
 
 type PresetKey = "iso" | "top" | "south" | "north";
 
@@ -65,12 +62,6 @@ interface SunPathData {
 }
 const SUN_PATH_R = 95;
 
-function darken(hex: string, k: number): string {
-  const c = new THREE.Color(hex);
-  c.multiplyScalar(k);
-  return "#" + c.getHexString();
-}
-
 const PRESETS: Record<PresetKey, [number, number, number]> = {
   iso: [40, 35, 40],
   top: [0, 70, 0.5],
@@ -79,21 +70,123 @@ const PRESETS: Record<PresetKey, [number, number, number]> = {
 };
 
 const PRESET_LABEL: Record<PresetKey, string> = {
-  iso: "기본 뷰",
+  iso: "기본",
   top: "위에서",
-  south: "남쪽 정면",
-  north: "북쪽 정면",
+  south: "남쪽",
+  north: "북쪽",
 };
+const REST_MS = 1800; // 다 지은 뒤 다음 스타일로 넘어가기 전에 보여 주는 시간
 
 export default function ScaleVisualizer3D() {
-  const [preset, setPreset] = useState<PresetKey>("iso");
+  const [preset, setPreset] = useState<{ key: PresetKey; n: number }>({ key: "iso", n: 0 });
   const [autoRotate, setAutoRotate] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
-  // 주변 건물·위성 바닥 — 실형상(좌표)이 있어야 의미가 있으므로 parcelShape 있을 때만 노출
   const rootShape = useSimulatorStore((st) => st.parcelShape);
   const hasShape = Boolean(rootShape);
   const [showNeighbors, setShowNeighbors] = useState(true);
   const [showImagery, setShowImagery] = useState(true);
+  const [showDims, setShowDims] = useState(true);
+  const [selected, setSelected] = useState<number | null>(null);
+
+  const zone = useSimulatorStore((s) => s.zone);
+  const usage = useSimulatorStore((s) => s.parkingUsage);
+  const form = useSimulatorStore((s) => s.buildForm);
+  const address = useSimulatorStore((s) => s.address);
+  const plan = usePlan();
+  const steps = useMemo(() => buildSteps(plan), [plan]);
+  const total = steps.length + 1; // 외벽이 뼈대보다 두 층 늦게 따라 올라가므로 끝을 조금 늘린다
+  const B = plan.basement.levels.length;
+  const floor1At = B ? B + 2 : 1;
+  const looks = BUILD_STYLES[USE_GROUP_OF[usage]];
+  const look = looks.find((l) => l.form === form) ?? looks[0];
+
+  // ── 재생 ──
+  const [clock] = useState<BuildClock>(newClock);
+  const [t, setT] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [open, setOpen] = useState(false);
+  const queue = useRef<FormKey[]>([]);
+  const rest = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recording = useRef<ReturnType<typeof recordCanvas> | null>(null);
+  const [recBusy, setRecBusy] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const canvasBox = useRef<HTMLDivElement>(null);
+  const done = t >= total;
+
+  const play = useCallback((from: number) => {
+    if (rest.current) { clearTimeout(rest.current); rest.current = null; }
+    clock.set({ total, per: secondsPerStep(total), t: from, playing: true, cine: true, open: false });
+    setOpen(false); setSelected(null); setAutoRotate(false); setT(from); setPlaying(true);
+    clock.wake();
+  }, [clock, total]);
+  const seek = useCallback((v: number) => {
+    clock.set({ t: v, playing: false });
+    queue.current = [];
+    setPlaying(false); setT(v); clock.wake();
+  }, [clock]);
+
+  const finishRecording = useCallback(async () => {
+    const r = recording.current;
+    if (!r) return;
+    recording.current = null;
+    const { blob, ext } = await r.stop();
+    clock.set({ crop: null });
+    setRecBusy(false);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = `3D빌드_${(address || "규모검토").replace(/[\\/:*?"<>|\s]+/g, "_")}.${ext}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }, [clock, address]);
+
+  const onEnd = useCallback(() => {
+    const next = queue.current.shift();
+    if (next) {
+      rest.current = setTimeout(() => { useSimulatorStore.getState().setBuildForm(next); play(Math.max(0, floor1At - 1)); }, REST_MS);
+      return;
+    }
+    setPlaying(false);
+    if (recording.current) rest.current = setTimeout(() => void finishRecording(), REST_MS);
+  }, [play, floor1At, finishRecording]);
+
+  // 처음 열면 한 번 지어 보인다(움직임을 줄이는 설정이면 완성된 모습). 값이 바뀌면 완성된 모습을 유지한다
+  const started = useRef(false);
+  useEffect(() => {
+    const id = setTimeout(() => {
+      if (!started.current) {
+        started.current = true;
+        if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) { play(0); return; }
+      }
+      if (clock.total !== total || !clock.playing) {
+        const keep = clock.playing;
+        clock.set({ total, per: secondsPerStep(total) });
+        if (!keep) { clock.set({ t: total }); setT(total); clock.wake(); }
+      }
+    }, 0);
+    return () => clearTimeout(id);
+  }, [total, clock, play]);
+  useEffect(() => () => { if (rest.current) clearTimeout(rest.current); if (recording.current) { void recording.current.stop(); recording.current = null; } }, []);
+
+  const pickForm = (f: FormKey) => { queue.current = []; useSimulatorStore.getState().setBuildForm(f); play(Math.max(0, floor1At - 1)); };
+  const playThree = () => { queue.current = FORM_KEYS.slice(1); useSimulatorStore.getState().setBuildForm(FORM_KEYS[0]); play(0); };
+
+  // 녹화 글씨는 그리는 순간의 값을 읽는다
+  const caption = useRef(() => ({ top: "", sub: "", step: "", detail: "" }));
+  const stepNow = steps[Math.min(steps.length - 1, Math.max(0, Math.ceil(t - 1e-6)))];
+  const headline = `${USE_SHORT_LABEL[usage]} · ${look.name}`;
+  useEffect(() => {
+    caption.current = () => ({ top: address || "건축 가능 규모 검토", sub: headline, step: stepNow.label, detail: stepNow.detail });
+  }, [address, headline, stepNow]);
+  const save = (tall: boolean, three: boolean) => {
+    const el = canvasBox.current?.querySelector("canvas");
+    if (!el || recording.current) return;
+    setSaveOpen(false); setRecBusy(true);
+    clock.set({ crop: tall ? 9 / 16 : 16 / 9 });
+    if (three) playThree(); else { queue.current = []; play(0); }
+    recording.current = recordCanvas(el, tall, () => caption.current());
+  };
+  const cancelSave = () => { const r = recording.current; recording.current = null; clock.set({ crop: null }); setRecBusy(false); void r?.stop(); seek(total); };
+  const toggleOpen = () => { clock.set({ open: !open }); setOpen(!open); if (!done) seek(total); clock.wake(); };
 
   // ☀️ 그림자 시뮬레이션 — 절기·시각별 태양 위치로 조명을 움직인다.
   // 기준일이 동지인 이유: 일조 분쟁 판례·시행령 86조③2호 모두 동지 9~15시가 기준.
@@ -106,6 +199,7 @@ export default function ScaleVisualizer3D() {
     () => sunPosition({ latDeg: sunLat, lonDeg: sunLon, season, hourKST: hour }),
     [sunLat, sunLon, season, hour],
   );
+  const sun = useMemo(() => (shadowMode ? { vec: sunVector(sunPos), altitudeDeg: sunPos.altitudeDeg } : null), [shadowMode, sunPos]);
   const sunPath = useMemo<SunPathData | null>(() => {
     if (!shadowMode) return null;
     const at = (h: number) => {
@@ -139,104 +233,28 @@ export default function ScaleVisualizer3D() {
     return () => mq.removeEventListener("change", handler);
   }, []);
 
+  const sel = selected != null ? plan.floors[selected] : null;
+  const chip = "h-9 rounded-md border border-border bg-card px-2 text-[12px] font-semibold whitespace-nowrap disabled:opacity-50";
+  const on = "border-[var(--info)] bg-[var(--info-bg)]";
+
   return (
     <div className="rounded-md overflow-hidden border border-border bg-card">
-      <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 border-b border-border bg-secondary/40">
-        {(["iso", "top", "south", "north"] as PresetKey[]).map((k) => (
-          <Button
-            key={k}
-            size="xs"
-            variant={preset === k ? "secondary" : "ghost"}
-            onClick={() => setPreset(k)}
-            className="text-[11px]"
-          >
-            {k === "iso"
-              ? "house "
-              : k === "top"
-                ? ""
-                : k === "south"
-                  ? "← "
-                  : "→ "}
-            {PRESET_LABEL[k]}
-          </Button>
-        ))}
-        <div className="flex-1" />
-        {hasShape && (
-          <>
-            <Button
-              size="xs"
-              variant={showNeighbors ? "secondary" : "ghost"}
-              onClick={() => setShowNeighbors((v) => !v)}
-              className="text-[11px]"
-            >
-              <Icon name="neighborhood" /> 주변 건물
-            </Button>
-            <Button
-              size="xs"
-              variant={showImagery ? "secondary" : "ghost"}
-              onClick={() => setShowImagery((v) => !v)}
-              className="text-[11px]"
-            >
-              <Icon name="globe" /> 위성 바닥
-            </Button>
-          </>
-        )}
-        <Button
-          size="xs"
-          variant={shadowMode ? "secondary" : "ghost"}
-          onClick={() => setShadowMode((v) => !v)}
-          className="text-[11px]"
-        >
-          <Icon name="star" /> 그림자
-        </Button>
-        <Button
-          size="xs"
-          variant={autoRotate ? "secondary" : "ghost"}
-          onClick={() => setAutoRotate((v) => !v)}
-          className="text-[11px]"
-        >
-          <Icon name="refresh" /> 자동 회전 {autoRotate ? "ON" : "OFF"}
-        </Button>
-      </div>
-      {shadowMode && (
-        <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 border-b border-border bg-amber-50/60 dark:bg-amber-950/20">
-          {(["winter", "equinox", "summer"] as SunSeason[]).map((k) => (
-            <Button
-              key={k}
-              size="xs"
-              variant={season === k ? "secondary" : "ghost"}
-              onClick={() => setSeason(k)}
-              className="text-[11px]"
-            >
-              {SEASON_LABEL[k]}
-            </Button>
-          ))}
-          <input
-            type="range"
-            min={7}
-            max={17}
-            step={0.25}
-            value={hour}
-            onChange={(e) => setHour(Number(e.target.value))}
-            className="w-36 accent-amber-600"
-            aria-label="시각"
-          />
-          <span className="text-[11px] font-bold tabular-nums">
-            {String(Math.floor(hour)).padStart(2, "0")}:{String(Math.round((hour % 1) * 60)).padStart(2, "0")}
-          </span>
-          <span className="text-[10.5px] text-muted-foreground tabular-nums">
-            {sunPos.altitudeDeg > 0
-              ? `고도 ${sunPos.altitudeDeg.toFixed(1)}° · 방위 ${Math.round(sunPos.azimuthDeg)}°`
-              : "해 뜨기 전 / 진 후"}
-          </span>
-          <span className="text-[10px] text-muted-foreground">
-            · 판례 일조 기준: 동지 9~15시 연속 2시간
-          </span>
-        </div>
-      )}
+      <BuildPicker
+        zone={zone}
+        usage={usage}
+        form={form}
+        looks={looks}
+        plan={plan}
+        disabled={recBusy}
+        onUse={(c) => { queue.current = []; useSimulatorStore.getState().setParkingUsage(c); play(0); }}
+        onForm={pickForm}
+      />
+
       <div
+        ref={canvasBox}
+        className="relative"
         style={{
-          height: isMobile ? 360 : 480,
+          height: isMobile ? 420 : 560,
           background: "linear-gradient(180deg, #cfe3f5 0%, #e8eee6 55%, #f5f3ee 100%)",
         }}
       >
@@ -246,36 +264,121 @@ export default function ScaleVisualizer3D() {
           dpr={[1, 2]}
           performance={{ min: 0.5 }}
           camera={{ position: PRESETS.iso, fov: 35, near: 0.5, far: 2000 }}
-          gl={{ antialias: true, preserveDrawingBuffer: true }}
+          gl={{ antialias: true, preserveDrawingBuffer: true, stencil: true }}
         >
           <Suspense fallback={null}>
             <Scene
-              preset={preset}
+              preset={preset.key}
+              presetTick={preset.n}
               autoRotate={autoRotate}
               showGrid={!isMobile}
               showNeighbors={showNeighbors}
               showImagery={showImagery}
-              sun={shadowMode ? { vec: sunVector(sunPos), altitudeDeg: sunPos.altitudeDeg } : null}
+              sun={sun}
               sunPath={sunPath}
               quality={isMobile ? "low" : "high"}
+              clock={clock}
+              done={done && !open && !recBusy}
+              showDims={showDims}
+              selected={selected}
+              onPick={setSelected}
+              onTime={setT}
+              onEnd={onEnd}
             />
-            <CaptureRegistrar />
+            <CaptureRegistrar clock={clock} />
           </Suspense>
         </Canvas>
+        {/* 지금 짓는 층 */}
+        <div className="pointer-events-none absolute left-2.5 top-2.5 max-w-[calc(100%-20px)] rounded-md bg-black/60 px-3 py-2 text-white">
+          <div className="text-[11px] font-semibold text-[#ffd98a]">{headline}</div>
+          <div className="text-[17px] font-extrabold leading-snug">{sel ? `${sel.floor}층` : stepNow.label}</div>
+          <div className="text-[11.5px] leading-snug tabular-nums">
+            {sel ? `바닥 ${Math.round(sel.areaSqm).toLocaleString("ko-KR")}㎡ · 층고 ${sel.storyHeightM}m · 이 층까지 높이 ${sel.topM.toFixed(1)}m` : stepNow.detail}
+          </div>
+        </div>
+        {recBusy && (
+          <div className="absolute right-2.5 bottom-2.5 flex items-center gap-2 rounded-md bg-red-700 px-3 py-2 text-[12px] font-bold text-white">
+            영상 만드는 중
+            <button type="button" onClick={cancelSave} className="rounded bg-white/25 px-2 py-0.5">그만두기</button>
+          </div>
+        )}
       </div>
-      <div className="px-2.5 py-1.5 text-[10.5px] text-muted-foreground border-t border-border bg-secondary/40 flex flex-wrap items-center gap-3">
-        <span>마우스: 드래그 회전 · 휠 줌 · 우클릭 이동</span>
-        <span>•</span>
-        <span>모든 값은 좌측 슬라이더·토글로 실시간 반영</span>
-        <span>•</span>
-        <span><Icon name="car" /> 자동차는 산정된 지상 주차 대수를 실제 주차칸 규격(2.6×5.5m)으로 배치한 예시</span>
+
+      {/* 재생 줄 */}
+      <div className="border-t border-border px-2.5 pt-2.5 pb-2">
+        <input
+          type="range" min={0} max={total} step={0.01} value={Math.min(t, total)} disabled={recBusy}
+          onChange={(e) => seek(Number(e.target.value))}
+          className="block w-full accent-[var(--info)]" aria-label="짓는 순서 옮기기" aria-valuetext={stepNow.label}
+        />
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          <button type="button" disabled={recBusy} className="h-9 rounded-md bg-[var(--info)] px-3 text-[12px] font-bold whitespace-nowrap text-[var(--info-foreground)] disabled:opacity-50 sm:px-5"
+            onClick={() => { if (playing) seek(clock.t); else play(t >= total ? 0 : t); }}>
+            {playing ? "멈춤" : t >= total ? "다시 짓기" : "이어 짓기"}
+          </button>
+          <button type="button" disabled={recBusy} className={chip} onClick={playThree}>3가지 이어 보기</button>
+          {canRecord() && <button type="button" disabled={recBusy} className={`${chip} ${saveOpen ? on : ""}`} aria-expanded={saveOpen} onClick={() => setSaveOpen((v) => !v)}>영상으로 저장</button>}
+        </div>
+        {saveOpen && (
+          <div className="mt-2 rounded-md bg-secondary/60 p-2">
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              <button type="button" className={chip} onClick={() => save(false, false)}>가로 · 이 스타일</button>
+              <button type="button" className={chip} onClick={() => save(false, true)}>가로 · 3가지</button>
+              <button type="button" className={chip} onClick={() => save(true, false)}>세로 · 이 스타일</button>
+              <button type="button" className={chip} onClick={() => save(true, true)}>세로 · 3가지</button>
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+              처음부터 지어지는 모습을 그대로 녹화해 이 기기에 저장합니다. 약 {Math.round(total * secondsPerStep(total) + 2)}초(3가지는 더 길게) 걸리니 이 화면을 켜 두세요.
+            </p>
+          </div>
+        )}
       </div>
+
+      {/* 보기 줄 */}
+      <div className="flex flex-wrap items-center gap-1.5 border-t border-border bg-secondary/40 px-2.5 py-1.5">
+        {(["iso", "south", "north", "top"] as PresetKey[]).map((k) => (
+          <Button key={k} size="xs" variant={preset.key === k ? "secondary" : "ghost"} disabled={recBusy} className="text-[11px]"
+            onClick={() => { clock.set({ cine: false }); setPreset((p) => ({ key: k, n: p.n + 1 })); }}>
+            {PRESET_LABEL[k]}
+          </Button>
+        ))}
+        <span className="hidden flex-1 sm:block" />
+        {B > 0 && <Button size="xs" variant={open ? "secondary" : "ghost"} disabled={recBusy} onClick={toggleOpen} className="text-[11px]">지하 열어보기</Button>}
+        <Button size="xs" variant={showDims ? "secondary" : "ghost"} onClick={() => setShowDims((v) => !v)} className="text-[11px]"><Icon name="ruler" /> 치수</Button>
+        {hasShape && (
+          <>
+            <Button size="xs" variant={showNeighbors ? "secondary" : "ghost"} onClick={() => setShowNeighbors((v) => !v)} className="text-[11px]"><Icon name="neighborhood" /> 주변 건물</Button>
+            <Button size="xs" variant={showImagery ? "secondary" : "ghost"} onClick={() => setShowImagery((v) => !v)} className="text-[11px]"><Icon name="globe" /> 위성사진</Button>
+          </>
+        )}
+        <Button size="xs" variant={shadowMode ? "secondary" : "ghost"} onClick={() => setShadowMode((v) => !v)} className="text-[11px]"><Icon name="star" /> 그림자</Button>
+        <Button size="xs" variant={autoRotate ? "secondary" : "ghost"} disabled={recBusy} onClick={() => setAutoRotate((v) => !v)} className="text-[11px]"><Icon name="refresh" /> 자동 회전</Button>
+      </div>
+      {shadowMode && (
+        <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 border-t border-border bg-amber-50/60 dark:bg-amber-950/20">
+          {(["winter", "equinox", "summer"] as SunSeason[]).map((k) => (
+            <Button key={k} size="xs" variant={season === k ? "secondary" : "ghost"} onClick={() => setSeason(k)} className="text-[11px]">{SEASON_LABEL[k]}</Button>
+          ))}
+          <input type="range" min={7} max={17} step={0.25} value={hour} onChange={(e) => setHour(Number(e.target.value))} className="w-36 accent-amber-600" aria-label="시각" />
+          <span className="text-[11px] font-bold tabular-nums">
+            {String(Math.floor(hour)).padStart(2, "0")}:{String(Math.round((hour % 1) * 60)).padStart(2, "0")}
+          </span>
+          <span className="text-[10.5px] text-muted-foreground tabular-nums">
+            {sunPos.altitudeDeg > 0 ? `고도 ${sunPos.altitudeDeg.toFixed(1)}° · 방위 ${Math.round(sunPos.azimuthDeg)}°` : "해 뜨기 전 / 진 후"}
+          </span>
+          <span className="text-[10px] text-muted-foreground">· 판례 일조 기준: 동지 9~15시 연속 2시간</span>
+        </div>
+      )}
+      <p className="border-t border-border bg-secondary/40 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
+        끌면 돌아가고, 층을 누르면 그 층의 면적과 높이가 나옵니다. 층수·면적·높이는 위 규모검토 계산값이고, 창·마감·지하 모양과 자동차 배치는 예시 그림입니다.
+      </p>
     </div>
   );
 }
 
-function Scene({
+const Scene = memo(function Scene({
   preset,
+  presetTick,
   autoRotate,
   showGrid,
   showNeighbors,
@@ -283,8 +386,16 @@ function Scene({
   sun,
   sunPath,
   quality,
+  clock,
+  done,
+  showDims,
+  selected,
+  onPick,
+  onTime,
+  onEnd,
 }: {
   preset: PresetKey;
+  presetTick: number;
   autoRotate: boolean;
   showGrid: boolean;
   showNeighbors: boolean;
@@ -292,25 +403,22 @@ function Scene({
   sun: { vec: [number, number, number]; altitudeDeg: number } | null;
   sunPath: SunPathData | null;
   quality: "high" | "low";
+  clock: BuildClock;
+  done: boolean;
+  showDims: boolean;
+  selected: number | null;
+  onPick: (floor: number | null) => void;
+  onTime: (t: number) => void;
+  onEnd: () => void;
 }) {
   const zone = useSimulatorStore((s) => s.zone);
-  const covPct = useSimulatorStore((s) => s.covPct);
-  const farPct = useSimulatorStore((s) => s.farPct);
   const roadM = useSimulatorStore((s) => s.roadM);
   // 실형상일 때 연속지적도 도로 필지(지목 도)를 실제 모양대로 깔면, 남쪽 고정 직사각형 도로는 숨긴다
   const [roadPolyCount, setRoadPolyCount] = useState(0);
   const sunOnRaw = useSimulatorStore((s) => s.sunOn);
   const sunlightRule = useSimulatorStore((s) => s.sunlightRule);
   const parkingUsage = useSimulatorStore((s) => s.parkingUsage);
-  const parkingAreaPerSpace = useSimulatorStore((s) => s.parkingAreaPerSpace);
-  const parkingProgressiveSpec = useSimulatorStore(
-    (s) => s.parkingProgressiveSpec,
-  );
-  const parkingHouseholds = useSimulatorStore((s) => s.parkingHouseholds);
-  const parkingTierRatios = useSimulatorStore((s) => s.parkingTierRatios);
   const parkingMode = useSimulatorStore((s) => s.parkingMode);
-  const parkingGroundRatio = useSimulatorStore((s) => s.parkingGroundRatio);
-  const parkingUnitArea = useSimulatorStore((s) => s.parkingUnitArea);
   const parkingPilotiMode = useSimulatorStore((s) => s.parkingPilotiMode);
   const mergedParcels = useSimulatorStore((s) => s.mergedParcels);
   const parcelShape = useSimulatorStore((s) => s.parcelShape);
@@ -333,48 +441,6 @@ function Scene({
   // 건물 위치: 대지 내부에서 남쪽으로 60% 오프셋 (정북에 여유 두기)
   const bldOffsetZ = (lotSide - bldSide) * 0.1; // +z = 남쪽
 
-  // 건축물 용도별 3D 색상/라벨
-  const useStyle = getUseStyle(parkingUsage);
-
-  // 주차 대수 → 지상/지하 면적
-  const parkingStd = PARKING_STANDARDS[parkingUsage];
-  const gfa = lotSqm * farPct / 100;
-  const spaces =
-    parkingStd.mode === "area"
-      ? calcArea(gfa, parkingAreaPerSpace).spaces
-      : parkingStd.mode === "progressive"
-        ? calcProgressive(gfa, parkingProgressiveSpec).spaces
-        : calcTieredHousehold(
-            parkingStd.seoulTiers,
-            parkingHouseholds,
-            parkingTierRatios,
-          ).spaces;
-  // 주차 면적 계수 = 사용자 설정 1대당 면적 하나(예전: 25㎡ 고정 → PDF 30㎡와 불일치)
-  const totalParkingArea = plan.parking.planAreaSqm;
-  const groundPark = groundParkingSqm(
-    totalParkingArea,
-    parkingMode,
-    parkingGroundRatio,
-  );
-  const pilotisFloors = bldArea > 0 ? groundPark / bldArea : 0;
-  const basementLv = plan.basement.levels.reduce(
-    (a, l) => a + (plan.basement.levelCapacitySqm > 0 ? l.areaSqm / plan.basement.levelCapacitySqm : 0),
-    0,
-  );
-
-  // Day 10: 1F 분해 — 30㎡/대 + 필로티 분기 (시행령 119조 1항 2호 가목 4)
-  const gp = calculateGroundParking({
-    placement: parkingMode,
-    spaces,
-    unitArea: parkingUnitArea,
-    pilotiMode: parkingPilotiMode,
-    groundRatioPct: parkingGroundRatio,
-  });
-  const day10ParkingFraction =
-    bldArea > 0 && gp.groundParkingArea > 0
-      ? Math.min(1, gp.groundParkingArea / bldArea)
-      : 0;
-
   // ⑥ 가설계 — 주거계 용도면 세대수·코어를 3D에 반영
   const schematic = RESIDENTIAL_USAGES.includes(parkingUsage)
     ? calculateSchematic({
@@ -387,9 +453,23 @@ function Scene({
           parkingPilotiMode,
       })
     : null;
-  const massLabel =
-    useStyle.usageLabel +
-    (schematic?.feasible ? ` ${schematic.totalUnits}세대` : "");
+  // 스타일 3가지 — 층·면적은 plan 그대로, 외곽선 모양만 다르다
+  const form = useSimulatorStore((s) => s.buildForm);
+  const group = USE_GROUP_OF[parkingUsage];
+  const look = BUILD_STYLES[group].find((l) => l.form === form) ?? BUILD_STYLES[group][0];
+  const { lotPts, base, outlines, northY } = useMemo(() => {
+    const sq = (side: number, cy: number): Pt[] => [[-side / 2, cy - side / 2], [side / 2, cy - side / 2], [side / 2, cy + side / 2], [-side / 2, cy + side / 2]];
+    const lot = parcelShape ? parcelShape.pts : sq(lotSide, 0);
+    const fp = parcelShape ? scalePolygon(lot, Math.sqrt(Math.max(bldArea, 1) / Math.max(lotSqm, 1))) : sq(bldSide, -bldOffsetZ);
+    // 정북 이격의 기준선 — 실형상은 대지 북쪽 끝, 네모 근사는 건물 북쪽 변(floorAreas 와 같은 약속)
+    const north = parcelShape ? parcelShape.bounds.maxY : polygonBounds(fp).maxY;
+    const list = floorOutlines(fp, north, plan.floors, sunOn ? (h) => requiredSetbackM(h, sunlightRule) : null);
+    return { lotPts: lot, base: list, outlines: applyForm(list, form, lot), northY: north };
+  }, [parcelShape, lotSide, bldSide, bldOffsetZ, bldArea, lotSqm, plan.floors, sunOn, sunlightRule, form]);
+  const controlsTarget = useMemo<[number, number, number]>(() => [0, heightM * LOOK_AT, 0], [heightM]);
+  const digAt = plan.basement.levels.length ? 1 : -1;
+  const floor1At = plan.basement.levels.length ? plan.basement.levels.length + 2 : 1;
+  const viewSide = parcelShape ? Math.max(parcelShape.bounds.maxX - parcelShape.bounds.minX, parcelShape.bounds.maxY - parcelShape.bounds.minY) : lotSide;
 
   // 실형상 폴리곤 있으면 남/북 경계를 폴리곤 bounds 기준으로 (z = -y_north)
   const pb = parcelShape ? parcelShape.bounds : null;
@@ -407,16 +487,16 @@ function Scene({
           쓰지 않는다. 부드러운 그림자는 Canvas shadows="variance"(VSM) + 광원 shadow-radius로. */}
       <EnvLighting />
       <fog attach="fog" args={["#dfe7ee", 170, 520]} />
-      <hemisphereLight args={["#dfefff", "#cfc7b8", sun ? 0.28 : 0.34]} />
+      <hemisphereLight args={["#dfefff", "#cfc7b8", sun ? 0.45 : 0.85]} />
       {/* 그림자 모드: 태양 방향으로 광원 이동. 고도가 낮을수록 색온도를 낮춰 저녁빛 느낌 */}
-      <ambientLight intensity={sun ? 0.2 : 0.24} color="#fff7ec" />
+      <ambientLight intensity={sun ? 0.3 : 0.45} color="#fff7ec" />
       <directionalLight
         position={
           sun && sun.altitudeDeg > 0
             ? [sun.vec[0] * 60, Math.max(sun.vec[1] * 60, 2), sun.vec[2] * 60]
             : [28, 42, 20]
         }
-        intensity={sun ? (sun.altitudeDeg > 0 ? 1.35 : 0.05) : 1.2}
+        intensity={sun ? (sun.altitudeDeg > 0 ? 2.3 : 0.05) : 2.1}
         color={sun && sun.altitudeDeg < 15 ? "#ffd9a0" : "#ffffff"}
         castShadow
         shadow-mapSize-width={2048}
@@ -433,7 +513,8 @@ function Scene({
       <directionalLight position={[-15, 20, -15]} intensity={0.22} />
       {sunPath && <SunPath data={sunPath} />}
 
-      <CameraRig preset={preset} autoRotate={autoRotate} heightM={heightM} lotSide={parcelShape ? Math.max(parcelShape.bounds.maxX - parcelShape.bounds.minX, parcelShape.bounds.maxY - parcelShape.bounds.minY) : lotSide} />
+      <Director clock={clock} heightM={heightM} lotSide={viewSide} floor1At={floor1At} onTime={onTime} onEnd={onEnd} />
+      <CameraRig preset={preset} tick={presetTick} autoRotate={autoRotate} heightM={heightM} lotSide={viewSide} clock={clock} />
 
       {showGrid && !(showImagery && parcelShape) && (
         <Grid
@@ -452,16 +533,20 @@ function Scene({
       )}
 
       {/* 주변 지반 (그림자 수신) */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.4, 0]} receiveShadow>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.7, 0]} receiveShadow>
         <planeGeometry args={[240, 240]} />
-        <meshStandardMaterial color="#e9ebe0" roughness={1} />
+        <meshStandardMaterial color="#e9ebe0" roughness={1} {...HOLE} />
       </mesh>
 
       {/* <Icon name="globe" /> 위성 바닥 + <Icon name="neighborhood" /> 주변 건물 — 실형상(경위도 중심)이 있을 때만 */}
       {parcelShape && showImagery && (
-        <GroundImagery centerLon={parcelShape.centerLon} centerLat={parcelShape.centerLat} halfM={190} />
+        <>
+          <GroundImagery centerLon={parcelShape.centerLon} centerLat={parcelShape.centerLat} halfM={190} hole y={-0.35} />
+          {/* 가까운 곳은 더 또렷한 사진을 겹친다. 못 받으면 아래 사진이 보인다 */}
+          <GroundImagery centerLon={parcelShape.centerLon} centerLat={parcelShape.centerLat} halfM={90} hole zoom={19} y={-0.08} />
+        </>
       )}
-      {parcelShape && showNeighbors && <Neighborhood shape={parcelShape} />}
+      {parcelShape && showNeighbors && <Neighborhood shape={parcelShape} heightM={heightM} />}
       {/* <Icon name="road" /> 실제 도로면 — 지목 도 필지 폴리곤 (실형상일 때만) */}
       {parcelShape && <RoadSurfaces shape={parcelShape} roadM={roadM} onLoaded={setRoadPolyCount} />}
 
@@ -472,7 +557,7 @@ function Scene({
         <>
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]} receiveShadow>
             <planeGeometry args={[lotSide, lotSide]} />
-            <meshStandardMaterial color={LOT_COLOR} roughness={1} />
+            <meshStandardMaterial color={LOT_COLOR} roughness={1} {...HOLE} />
           </mesh>
           <LotBoundary side={lotSide} />
         </>
@@ -573,7 +658,7 @@ function Scene({
       )}
 
       {/* 가로수 */}
-      {lotSide > 10 && (
+      {!parcelShape && lotSide > 10 && (
         <>
           <TreeMesh position={[-lotSide / 2 - 3, 0, -lotSide / 2 + 2]} scale={Math.min(1.5, lotSide / 16)} />
           <TreeMesh position={[lotSide / 2 + 3, 0, -lotSide / 2 + 4]} scale={Math.min(1.3, lotSide / 18)} />
@@ -586,69 +671,25 @@ function Scene({
       {/* 정북 표시 */}
       <NorthArrow z={northZ - 4} />
 
-      {/* 건물 매스 — 실형상 폴리곤 있으면 실제 지적 모양으로 압출 */}
-      {parcelShape ? (
-        <ParcelMass
-          shape={parcelShape}
-          covPct={covPct}
-          floors={floors}
-          sunOn={sunOn}
-          rule={sunlightRule}
-          massColor={useStyle.gradMid}
-          glassColor={useStyle.glass}
-          edgeColor={useStyle.edge}
-          useIcon={useStyle.icon}
-          useLabel={massLabel}
-          groundSpaces={gp.groundSpaces}
-          groundParkingArea={gp.groundParkingArea}
-          piloti={gp.isReducingFloor1}
-        />
-      ) : (
-        <BuildingMass
-          bldSide={bldSide}
-          floors={floors}
-          offsetZ={bldOffsetZ}
-          sunOn={sunOn}
-          rule={sunlightRule}
-          pilotisFloors={pilotisFloors}
-          day10ParkingFraction={day10ParkingFraction}
-          day10IsPiloti={gp.isReducingFloor1}
-          day10GroundSpaces={gp.groundSpaces}
-          massColor={useStyle.gradMid}
-          glassColor={useStyle.glass}
-          edgeColor={useStyle.edge}
-          useIcon={useStyle.icon}
-          useLabel={massLabel}
+      {/* 건물 — 터파기부터 옥상까지 순서대로 지어진다. 층·면적·높이는 전부 plan 값 */}
+      {outlines.length > 0 && (
+        <BuildingBuild
+          lotPts={lotPts}
+          outlines={outlines}
+          plan={plan}
+          look={look}
+          residential={group === "residential"}
+          digAt={digAt}
+          floor1At={floor1At}
+          coreSqm={schematic?.feasible ? schematic.corePerFloorSqm : 0}
+          clock={clock}
+          selected={selected}
+          onPick={onPick}
         />
       )}
-
-      {/* ⑥ 가설계 코어 타워 (주거계 · 옥탑 계단실 포함) */}
-      {schematic?.feasible && schematic.corePerFloorSqm > 1 && heightM > 0 && (
-        <CoreTower
-          coreSqm={schematic.corePerFloorSqm}
-          maxSide={bldSide * 0.55}
-          heightM={heightM}
-          z={parcelShape ? 0 : bldOffsetZ}
-        />
+      {done && showDims && outlines.length > 0 && (
+        <Annotations outlines={outlines} base={base} floors={plan.floors} heightM={heightM} northY={northY} sunOn={sunOn} rule={sunlightRule} />
       )}
-
-      {/* 일조권 사선면 (참고용 — 정북측 envelope)
-          실형상 모드는 층별 클리핑으로 후퇴가 이미 표현되므로 envelope 생략 */}
-      {sunOn && heightM > 0 && !parcelShape && (
-        <SunlightEnvelope
-          bldSide={bldSide}
-          heightM={heightM}
-          offsetZ={bldOffsetZ}
-          rule={sunlightRule}
-        />
-      )}
-
-      {/* 지하 주차장 박스 */}
-      <BasementBoxes
-        bldSide={bldSide}
-        levels={basementLv}
-        offsetZ={bldOffsetZ}
-      />
 
       <OrbitControls
         makeDefault
@@ -657,12 +698,44 @@ function Scene({
         dampingFactor={0.08}
         autoRotate={autoRotate}
         autoRotateSpeed={1.0}
-        target={[0, heightM * 0.42, 0]}
+        target={controlsTarget}
         minDistance={10}
         maxDistance={500}
         maxPolarAngle={Math.PI / 2 - 0.02}
       />
     </>
+  );
+});
+
+/** 완성된 건물 위에만 얹는 치수·층 번호·일조 한계면 */
+function Annotations({ outlines, base, floors, heightM, northY, sunOn, rule }: {
+  outlines: Pt[][]; base: Pt[][]; floors: PlanFloor[]; heightM: number; northY: number; sunOn: boolean; rule: SunlightRule;
+}) {
+  const b = polygonBounds(base[0]);
+  const w = b.maxX - b.minX, d = b.maxY - b.minY, n = outlines.length;
+  const step = floorLabelStep(n);
+  const topNorthY = polygonBounds(base[n - 1]).maxY;
+  const need = sunOn ? requiredSetbackM(floors[n - 1].topM, rule) : 0;
+  return (
+    <group>
+      {outlines.map((pts, i) => {
+        if (i % step !== 0 && i !== n - 1) return null;
+        const s = southEdge(pts);
+        if (!s) return null;
+        return (
+          <Text key={i} position={[s.mid[0] + s.nx * 1.1, floors[i].topM - floors[i].storyHeightM / 2, -(s.mid[1] + s.ny * 1.1)]} rotation={[0, s.rotY, 0]} fontSize={0.95} color="#ffffff" anchorX="center" anchorY="middle" outlineWidth={0.08} outlineColor="#1f2937">
+            {`${floors[i].floor}F`}
+          </Text>
+        );
+      })}
+      {w > 3 && <Dimension from={[b.minX, 0.12, -b.minY + 2]} to={[b.maxX, 0.12, -b.minY + 2]} tickDir={[0, 0, 1]} label={`${w.toFixed(1)}m`} flat fontSize={Math.min(1.2, Math.max(0.8, w * 0.06))} />}
+      {d > 3 && <Dimension from={[b.maxX + 2, 0.12, -b.minY]} to={[b.maxX + 2, 0.12, -b.maxY]} tickDir={[1, 0, 0]} label={`${d.toFixed(1)}m`} flat fontSize={Math.min(1.2, Math.max(0.8, d * 0.06))} />}
+      {heightM > 2 && <Dimension from={[b.maxX + 3.2, 0, -b.minY + 1.2]} to={[b.maxX + 3.2, heightM, -b.minY + 1.2]} tickDir={[1, 0, 0]} label={`H ${heightM.toFixed(1)}m · ${n}층`} fontSize={Math.min(1.6, Math.max(1, heightM * 0.045))} />}
+      {need >= 1.5 && (
+        <Dimension from={[(b.minX + b.maxX) / 2, heightM + 1.8, -northY]} to={[(b.minX + b.maxX) / 2, heightM + 1.8, -topNorthY]} tickDir={[1, 0, 0]} label={`정북 이격 ${(northY - topNorthY).toFixed(1)}m (법정 ${need.toFixed(1)}m 이상)`} color={DANGER} fontSize={Math.min(1.2, Math.max(0.8, w * 0.05))} />
+      )}
+      {sunOn && heightM > 0 && <SunlightEnvelopeParcel northY={northY} minY={b.minY} xMin={b.minX} xMax={b.maxX} massH={heightM} rule={rule} />}
+    </group>
   );
 }
 
@@ -677,7 +750,7 @@ const CAPTURE_DIRS: Record<"iso" | "south" | "north", [number, number, number]> 
   north: [-0.18, 0.42, -1], // 북쪽에서 — 일조사선 후퇴 계단이 보이는 면
 };
 
-function CaptureRegistrar() {
+function CaptureRegistrar({ clock }: { clock: BuildClock }) {
   const { gl, camera, scene, advance } = useThree();
   useEffect(() => {
     const fn = (view: "iso" | "south" | "north" = "iso") => {
@@ -706,6 +779,9 @@ function CaptureRegistrar() {
       const dist = Math.max((hM * 0.62) / tv, (lotSide * 0.9) / th, 28) * (view === "iso" ? 1.0 : 1.08);
 
       const prevPos = camera.position.clone();
+      // 짓는 중에 캡처해도 보고서에는 완성된 건물이 실린다
+      const prev = { t: clock.t, playing: clock.playing, open: clock.open };
+      clock.set({ t: clock.total, playing: false, open: false });
       const target = new THREE.Vector3(0, hM * 0.45, 0);
       const dir = new THREE.Vector3(...CAPTURE_DIRS[view]).normalize();
       camera.position.copy(target.clone().add(dir.multiplyScalar(dist)));
@@ -753,6 +829,7 @@ function CaptureRegistrar() {
 
       // ── 3) 카메라·주변 건물 원복 ──
       if (neighborhood) neighborhood.visible = neighborhoodWasVisible;
+      clock.set(prev);
       camera.position.copy(prevPos);
       camera.lookAt(target);
       advance(performance.now(), true);
@@ -762,7 +839,7 @@ function CaptureRegistrar() {
     return () => {
       useSimulatorStore.getState().setCapture3D(null);
     };
-  }, [gl, camera, scene, advance]);
+  }, [gl, camera, scene, advance, clock]);
   return null;
 }
 
@@ -884,86 +961,12 @@ function Dimension({
   );
 }
 
-/** 폴리곤에서 가장 남쪽 외벽선(중점 y 최소) — 중점·바깥 법선·씬 Y회전각.
- *  비정형 필지는 바운딩박스 모서리가 건물 밖일 수 있어, 라벨은 실제 외벽선에 붙인다. */
-function southEdge(pts: Pt[]): { mid: Pt; nx: number; ny: number; rotY: number } | null {
-  if (pts.length < 3) return null;
-  let cx = 0;
-  let cy = 0;
-  for (const [x, y] of pts) {
-    cx += x;
-    cy += y;
-  }
-  cx /= pts.length;
-  cy /= pts.length;
-  let best: { mid: Pt; nx: number; ny: number; rotY: number } | null = null;
-  for (let i = 0; i < pts.length; i++) {
-    const [x1, y1] = pts[i];
-    const [x2, y2] = pts[(i + 1) % pts.length];
-    const len = Math.hypot(x2 - x1, y2 - y1);
-    if (len < 2) continue;
-    const mid: Pt = [(x1 + x2) / 2, (y1 + y2) / 2];
-    let nx = (y2 - y1) / len;
-    let ny = -(x2 - x1) / len;
-    if (nx * (mid[0] - cx) + ny * (mid[1] - cy) < 0) {
-      nx = -nx;
-      ny = -ny;
-    }
-    if (ny > -0.3) continue; // 남향(바깥 법선이 남쪽)인 벽만
-    if (!best || mid[1] < best.mid[1]) best = { mid, nx, ny, rotY: Math.atan2(nx, -ny) };
-  }
-  return best;
-}
-
-/** 층 번호 — 남측 외벽선 중점, 유리 밴드 아래에 작게. 층이 많으면 간격을 띄운다(항상 최상층 포함). */
+/** 층이 많으면 층 번호를 띄엄띄엄 */
 function floorLabelStep(n: number): number {
   return n <= 12 ? 1 : n <= 30 ? 2 : 5;
 }
-function FloorLabel({
-  i,
-  x,
-  z,
-  color,
-  rotY = 0,
-  anchorX = "left",
-}: {
-  i: number;
-  x: number;
-  z: number;
-  color: string;
-  rotY?: number;
-  anchorX?: "left" | "center";
-}) {
-  return (
-    <Text
-      position={[x, i * FLOOR_HEIGHT_M + FLOOR_HEIGHT_M * 0.15, z]}
-      rotation={[0, rotY, 0]}
-      fontSize={0.72}
-      color="#ffffff"
-      anchorX={anchorX}
-      anchorY="middle"
-      outlineWidth={0.05}
-      outlineColor={color}
-    >
-      {`${i + 1}F`}
-    </Text>
-  );
-}
-
-/** 지붕 슬래브 — 최상층 윤곽을 살짝 줄여 어두운 판으로 덮어 매스에 마감감을 준다. */
-function RoofSlab({ pts, y, color }: { pts: Pt[]; y: number; color: string }) {
-  const geom = useMemo(() => {
-    const g = new THREE.ShapeGeometry(shapeFromPts(scalePolygon(pts, 0.965)));
-    g.rotateX(-Math.PI / 2);
-    return g;
-  }, [pts]);
-  return (
-    <mesh geometry={geom} position={[0, y + 0.04, 0]}>
-      <meshStandardMaterial color={darken(color, 0.78)} roughness={0.9} />
-    </mesh>
-  );
-}
-
+/** 바라보는 높이 = 건물 높이 × 이 값 — 완성된 건물이 화면 가운데에 온다 */
+const LOOK_AT = 0.44;
 /** 프리셋 위치를 건물 높이·대지 크기에 맞춰 늘린다 — 고층일 때 상부가 화면 밖으로 잘리던 문제.
  *  fov 35° 기준: 높이 h 를 여유 있게 담으려면 거리 ≈ 1.9h, 대지 폭 w 는 ≈ 1.7w. */
 function fittedPreset(preset: PresetKey, heightM: number, lotSide: number, aspect = 1.6): [number, number, number] {
@@ -971,9 +974,9 @@ function fittedPreset(preset: PresetKey, heightM: number, lotSide: number, aspec
   const base = Math.hypot(x, y, z);
   // 세로로 긴(좁은) 화면은 가로 시야가 좁아 같은 거리에서도 잘린다 → 화면비로 보정
   const narrow = Math.max(1, 1.2 / Math.max(aspect, 0.3));
-  const need = Math.max(2.6 * heightM, 2.0 * lotSide * narrow, base);
+  const need = Math.max(2.25 * heightM, 2.0 * lotSide * narrow, base);
   const k = need / base;
-  return [x * k, y * k, z * k];
+  return [x * k, y * k + heightM * LOOK_AT, z * k];
 }
 
 function CameraRig({
@@ -981,13 +984,18 @@ function CameraRig({
   autoRotate,
   heightM,
   lotSide,
+  clock,
+  tick,
 }: {
   preset: PresetKey;
+  tick: number;
   autoRotate: boolean;
   heightM: number;
   lotSide: number;
+  clock: BuildClock;
 }) {
   const { camera, invalidate, size } = useThree();
+  const controls = useThree((st) => st.controls) as unknown as { target: THREE.Vector3; update: () => void } | null;
   const aspect = size.height > 0 ? size.width / size.height : 1.6;
   const target = useRef(new THREE.Vector3(...fittedPreset(preset, heightM, lotSide, aspect)));
   const lerping = useRef(false);
@@ -996,14 +1004,23 @@ function CameraRig({
     target.current.set(...fittedPreset(preset, heightM, lotSide, aspect));
     lerping.current = true;
     invalidate(); // frameloop="demand" 모드에서 lerp 시작 트리거
-  }, [preset, heightM, lotSide, aspect, invalidate]);
+  }, [preset, tick, heightM, lotSide, aspect, invalidate]);
 
-  useFrame(() => {
+  useFrame((_, dt) => {
     if (autoRotate) return; // OrbitControls가 회전 중일 때는 우리가 손대지 않음
+    if (clock.playing && clock.cine) { lerping.current = false; return; } // 지어지는 영상 중에는 감독이 카메라를 움직인다
     if (!lerping.current) return;
-    camera.position.lerp(target.current, 0.08);
+    // 지어지는 영상이 바꿔 놓은 '바라보는 곳'도 함께 되돌린다 — 안 그러면 꼭대기가 잘린다
+    const lookY = heightM * LOOK_AT;
+    // 프레임 수가 아니라 시간 기준 — 느린 폰에서도 1초 남짓이면 도착한다
+    const a = 1 - Math.exp(-5 * Math.min(dt, 0.25));
+    camera.position.lerp(target.current, a);
+    controls?.target.lerp(new THREE.Vector3(0, lookY, 0), a);
+    controls?.update();
     if (camera.position.distanceTo(target.current) < 0.5) {
       camera.position.copy(target.current);
+      controls?.target.set(0, lookY, 0);
+      controls?.update();
       lerping.current = false;
     } else {
       invalidate(); // lerp가 끝날 때까지 매 프레임 요청
@@ -1098,398 +1115,6 @@ function NorthArrow({ z }: { z: number }) {
         정북
       </Text>
     </group>
-  );
-}
-
-function BuildingMass({
-  bldSide,
-  floors,
-  offsetZ,
-  sunOn,
-  rule,
-  pilotisFloors,
-  day10ParkingFraction,
-  day10IsPiloti,
-  day10GroundSpaces,
-  massColor,
-  glassColor,
-  edgeColor,
-  useIcon,
-  useLabel,
-}: {
-  bldSide: number;
-  floors: number;
-  offsetZ: number;
-  sunOn: boolean;
-  rule: SunlightRule;
-  pilotisFloors: number;
-  day10ParkingFraction: number;
-  day10IsPiloti: boolean;
-  day10GroundSpaces: number;
-  massColor: string;
-  glassColor: string;
-  edgeColor: string;
-  useIcon: string;
-  useLabel: string;
-}) {
-  const ceilFloors = Math.ceil(floors);
-  const boxes: React.ReactNode[] = [];
-  const bldCenterZ = offsetZ;
-  // 층고: 1층·기준층 분리 (computePlan 과 같은 규칙)
-  const h1 = useSimulatorStore((s) => s.floor1HeightM);
-  const ht = useSimulatorStore((s) => s.typicalFloorHeightM);
-  const baseOf = (i: number) => (i === 0 ? 0 : h1 + (i - 1) * ht);
-  const hOf = (i: number) => (i === 0 ? h1 : ht);
-  const massTopM = ceilFloors > 0 ? baseOf(ceilFloors - 1) + hOf(ceilFloors - 1) : 0;
-  const labelStep = floorLabelStep(ceilFloors);
-  let topDepth = bldSide;
-  let topCz = bldCenterZ;
-  let topY = 0;
-  let topSetback = 0;
-
-  for (let i = 0; i < ceilFloors; i++) {
-    const fH = baseOf(i) + hOf(i);
-    // 박스 북측 변 = 정북 인접 대지경계선. 층 상단 높이 기준 절대 이격만큼 깎는다.
-    const setback = sunOn ? requiredSetbackM(fH, rule) : 0;
-
-    let depth = Math.max(0, bldSide - setback);
-    if (depth <= 0) continue;
-
-    const portion = i + 1 <= floors ? 1 : floors - i;
-    if (portion <= 0) break;
-    // 부분층은 바닥면적 비율만큼 깊이를 줄이고(남측 기준) 높이는 층고 전체
-    let cz = bldCenterZ + setback / 2;
-    if (portion < 0.999) {
-      depth = depth * portion;
-      cz = bldCenterZ + bldSide / 2 - depth / 2;
-    }
-    const floorH = hOf(i);
-    const y = baseOf(i) + floorH / 2;
-    topDepth = depth;
-    topCz = cz;
-    topY = baseOf(i) + floorH;
-    topSetback = setback;
-    if (i % labelStep === 0 || i === ceilFloors - 1) {
-      boxes.push(
-        <FloorLabel
-          key={`fl-${i}`}
-          i={i}
-          x={-bldSide / 2 + 0.9}
-          z={bldCenterZ + bldSide / 2 + 0.14}
-          color={edgeColor}
-        />,
-      );
-    }
-
-    // Day 10: 1F + 지상주차 있을 때 → 실내 + 주차 분리 렌더 (남측에 주차)
-    const isFloor1Split =
-      i === 0 && day10ParkingFraction > 0 && portion >= 1;
-
-    if (isFloor1Split) {
-      const parkingDepth = Math.min(depth, depth * day10ParkingFraction);
-      const indoorDepth = Math.max(0, depth - parkingDepth);
-      const indoorCz = cz - parkingDepth / 2;
-      const parkingCz = cz + indoorDepth / 2;
-      boxes.push(
-        <group key={`f-${i}-split`}>
-          {/* 실내 (북쪽) */}
-          {indoorDepth > 0 && (
-            <group position={[0, y, indoorCz]}>
-              <mesh castShadow>
-                <boxGeometry args={[bldSide, floorH, indoorDepth]} />
-                <meshStandardMaterial color={massColor} roughness={0.85} />
-              </mesh>
-              {/* 유리창 밴드 */}
-              {floorH >= 2.5 && (
-                <mesh position={[0, floorH * 0.05, 0]}>
-                  <boxGeometry args={[bldSide + 0.08, floorH * 0.4, indoorDepth + 0.08]} />
-                  <meshStandardMaterial color={glassColor} roughness={0.12} metalness={0.35} />
-                </mesh>
-              )}
-              <BoxEdges
-                side={[bldSide, floorH, indoorDepth]}
-                color={edgeColor}
-              />
-            </group>
-          )}
-          {/* 주차 (남쪽) — 와이어프레임 + 반투명 */}
-          {parkingDepth > 0 && (
-            <group position={[0, y, parkingCz]}>
-              <mesh>
-                <boxGeometry args={[bldSide, floorH, parkingDepth]} />
-                <meshStandardMaterial
-                  color={PARKING_COLOR}
-                  transparent
-                  opacity={day10IsPiloti ? 0.25 : 0.55}
-                  roughness={0.8}
-                />
-              </mesh>
-              <BoxEdges
-                side={[bldSide, floorH, parkingDepth]}
-                color={PARKING_EDGE}
-              />
-              {/* 3D 자동차 */}
-              {day10GroundSpaces > 0 && (() => {
-                const slotW = 2.6, slotD = 5.5;
-                const cols = Math.max(1, Math.floor(bldSide / slotW));
-                const rows = Math.max(1, Math.floor(parkingDepth / slotD));
-                const shown = Math.min(day10GroundSpaces, cols * rows);
-                return Array.from({ length: shown }, (_, i) => {
-                  const col = i % cols;
-                  const row = Math.floor(i / cols);
-                  const cx = -bldSide / 2 + col * slotW + slotW / 2;
-                  const cz = -parkingDepth / 2 + row * slotD + slotD / 2;
-                  return (
-                    <CarMesh
-                      key={i}
-                      position={[cx, -floorH / 2 + 0.07, cz]}
-                      rotY={row % 2 === 1 ? Math.PI : 0}
-                      color={CAR_COLORS[i % CAR_COLORS.length]}
-                    />
-                  );
-                });
-              })()}
-              <Html
-                position={[0, floorH / 2 + 0.3, 0]}
-                center
-                distanceFactor={30}
-                style={{ pointerEvents: "none" }}
-              >
-                <div
-                  style={{
-                    background: "white",
-                    border: "2px solid #d97757",
-                    borderRadius: 4,
-                    padding: "2px 6px",
-                    fontSize: 11,
-                    fontWeight: 600,
-                    whiteSpace: "nowrap",
-                    color: "#993C1D",
-                  }}
-                >
-                  <Icon name="car" /> 1층 주차 {day10GroundSpaces}대
-                  {day10IsPiloti ? " (필로티)" : " (벽체식)"}
-                </div>
-              </Html>
-            </group>
-          )}
-        </group>,
-      );
-      continue;
-    }
-
-    // 기본 단일 박스 (1F 외 또는 주차 없을 때)
-    const isPilotis = i + 1 <= pilotisFloors;
-    const isPilotisPartial =
-      !isPilotis && i < pilotisFloors && pilotisFloors < i + 1;
-    // Day 10 분리가 켜졌으면 1F의 기존 pilotisOverlay는 끔 (중복 회피)
-    const day10TookFloor1 = i === 0 && day10ParkingFraction > 0;
-    const useOldPiloti = !day10TookFloor1;
-
-    const color = useOldPiloti && isPilotis ? PARKING_COLOR : massColor;
-    const edge = useOldPiloti && isPilotis ? PARKING_EDGE : edgeColor;
-
-    boxes.push(
-      <group key={`f-${i}`} position={[0, y, cz]}>
-        <mesh castShadow>
-          <boxGeometry args={[bldSide, floorH, depth]} />
-          <meshStandardMaterial
-            color={color}
-            roughness={0.85}
-            transparent={useOldPiloti && isPilotis}
-            opacity={useOldPiloti && isPilotis ? 0.7 : 1}
-          />
-        </mesh>
-        {/* 유리창 밴드 (일반 매스 층만) */}
-        {portion >= 1 && !(useOldPiloti && isPilotis) && floorH >= 2.5 && (
-          <mesh position={[0, floorH * 0.05, 0]}>
-            <boxGeometry args={[bldSide + 0.08, floorH * 0.4, depth + 0.08]} />
-            <meshStandardMaterial color={glassColor} roughness={0.12} metalness={0.35} />
-          </mesh>
-        )}
-        <BoxEdges side={[bldSide, floorH, depth]} color={edge} />
-        {useOldPiloti && isPilotisPartial && (
-          <PilotisOverlay
-            bldSide={bldSide}
-            floorH={floorH}
-            depth={depth}
-            frac={pilotisFloors - i}
-          />
-        )}
-      </group>,
-    );
-  }
-
-  // 용도 배지 (건물 상단)
-  if (floors > 0) {
-    const hM = massTopM;
-    boxes.push(
-      <Html
-        key="use-label"
-        position={[0, hM + 2.4, bldCenterZ]}
-        center
-        distanceFactor={34}
-        style={{ pointerEvents: "none" }}
-      >
-        <div
-          style={{
-            background: "white",
-            border: `2px solid ${massColor}`,
-            borderRadius: 5,
-            padding: "2px 7px",
-            fontSize: 12,
-            fontWeight: 700,
-            whiteSpace: "nowrap",
-            color: edgeColor,
-          }}
-        >
-          <Icon name={useIcon} /> {useLabel}
-        </div>
-      </Html>,
-    );
-  }
-
-  // 옥탑 (2층 이상일 때)
-  if (floors >= 2) {
-    const hM = massTopM;
-    const sb = sunOn ? requiredSetbackM(hM, rule) : 0;
-    const depthTop = Math.max(0, bldSide - sb);
-    if (depthTop > 3) {
-      const czTop = bldCenterZ + sb / 2;
-      const pw = Math.min(bldSide * 0.28, 5.5);
-      const pd = Math.min(depthTop * 0.3, 4.5);
-      boxes.push(
-        <group key="penthouse" position={[-bldSide * 0.2, hM + 0.65, czTop - depthTop * 0.15]}>
-          <mesh castShadow>
-            <boxGeometry args={[pw, 1.3, pd]} />
-            <meshStandardMaterial color="#E8E4DA" roughness={0.8} />
-          </mesh>
-          <BoxEdges side={[pw, 1.3, pd]} color={edgeColor} />
-        </group>,
-      );
-    }
-  }
-
-  // 지붕 슬래브 + 📏 치수선
-  if (floors > 0 && topDepth > 1) {
-    const hM = massTopM;
-    const southZ = bldCenterZ + bldSide / 2;
-    boxes.push(
-      <mesh key="roof" position={[0, topY + 0.06, topCz]}>
-        <boxGeometry args={[bldSide * 0.965, 0.12, topDepth * 0.965]} />
-        <meshStandardMaterial color={darken(massColor, 0.78)} roughness={0.9} />
-      </mesh>,
-      <Dimension
-        key="dim-w"
-        from={[-bldSide / 2, 0.1, southZ + 2.0]}
-        to={[bldSide / 2, 0.1, southZ + 2.0]}
-        tickDir={[0, 0, 1]}
-        label={`${bldSide.toFixed(1)}m`}
-        flat
-        fontSize={Math.min(1.2, Math.max(0.8, bldSide * 0.06))}
-      />,
-      <Dimension
-        key="dim-d"
-        from={[bldSide / 2 + 2.0, 0.1, southZ]}
-        to={[bldSide / 2 + 2.0, 0.1, southZ - bldSide]}
-        tickDir={[1, 0, 0]}
-        label={`${bldSide.toFixed(1)}m`}
-        flat
-        fontSize={Math.min(1.2, Math.max(0.8, bldSide * 0.06))}
-      />,
-      <Dimension
-        key="dim-h"
-        from={[bldSide / 2 + 0.9, 0, southZ + 0.9]}
-        to={[bldSide / 2 + 0.9, hM, southZ + 0.9]}
-        tickDir={[1, 0, 0]}
-        label={`H ${hM.toFixed(1)}m · ${Math.ceil(floors)}층`}
-        fontSize={Math.min(1.3, Math.max(0.9, hM * 0.05))}
-      />,
-    );
-    if (sunOn && topSetback > 1.5) {
-      boxes.push(
-        <Dimension
-          key="dim-sb"
-          from={[0, topY + 0.5, bldCenterZ - bldSide / 2]}
-          to={[0, topY + 0.5, bldCenterZ - bldSide / 2 + topSetback]}
-          tickDir={[1, 0, 0]}
-          label={`상층부 후퇴 ${topSetback.toFixed(1)}m (h/2-1.5)`}
-          color={DANGER}
-          fontSize={Math.min(1.2, Math.max(0.8, bldSide * 0.05))}
-        />,
-      );
-    }
-  }
-
-  return <>{boxes}</>;
-}
-
-function BoxEdges({
-  side,
-  color,
-}: {
-  side: [number, number, number];
-  color: string;
-}) {
-  const [sx, sy, sz] = side;
-  const geo = useMemo(() => new THREE.BoxGeometry(sx, sy, sz), [sx, sy, sz]);
-  return (
-    <lineSegments>
-      <edgesGeometry args={[geo]} />
-      <lineBasicMaterial color={color} />
-    </lineSegments>
-  );
-}
-
-function PilotisOverlay({
-  bldSide,
-  floorH,
-  depth,
-  frac,
-}: {
-  bldSide: number;
-  floorH: number;
-  depth: number;
-  frac: number;
-}) {
-  // 한 층 안에서 frac 부분만 회색 (1층 부분 필로티 등)
-  const overlayH = floorH * frac;
-  const yOffset = -floorH / 2 + overlayH / 2;
-  return (
-    <mesh position={[0, yOffset, 0]}>
-      <boxGeometry args={[bldSide + 0.05, overlayH, depth + 0.05]} />
-      <meshStandardMaterial
-        color={PARKING_COLOR}
-        roughness={0.85}
-        transparent
-        opacity={0.65}
-      />
-    </mesh>
-  );
-}
-
-function SunlightEnvelope({
-  bldSide,
-  heightM,
-  offsetZ,
-  rule,
-}: {
-  bldSide: number;
-  heightM: number;
-  offsetZ: number;
-  rule: SunlightRule;
-}) {
-  // 박스 북측 변(z = -bldSide/2 + offsetZ)이 정북 인접 대지경계선.
-  // envelopeProfile이 주는 (경계선 거리 d, 허용 높이 h) 꼭짓점을 그대로 면으로 잇는다.
-  const northZ = -bldSide / 2 + offsetZ;
-  return (
-    <EnvelopeSurfaces
-      width={bldSide * 0.95}
-      cx={0}
-      northZ={northZ}
-      topH={heightM}
-      rule={rule}
-    />
   );
 }
 
@@ -1648,48 +1273,6 @@ function TiltedPlane({
   );
 }
 
-function CarMesh({
-  position,
-  rotY = 0,
-  color = "#DC2626",
-}: {
-  position: [number, number, number];
-  rotY?: number;
-  color?: string;
-}) {
-  return (
-    <group position={position} rotation={[0, rotY, 0]}>
-      {/* 차체 */}
-      <mesh position={[0, 0.55, 0]} castShadow>
-        <boxGeometry args={[1.7, 0.55, 4.1]} />
-        <meshStandardMaterial color={color} roughness={0.35} metalness={0.25} />
-      </mesh>
-      {/* 루프 */}
-      <mesh position={[0, 1.05, 0.25]} castShadow>
-        <boxGeometry args={[1.5, 0.5, 2.1]} />
-        <meshStandardMaterial color={color} roughness={0.3} metalness={0.2} />
-      </mesh>
-      {/* 앞 유리 */}
-      <mesh position={[0, 1.05, -0.82]}>
-        <boxGeometry args={[1.42, 0.42, 0.08]} />
-        <meshStandardMaterial color={GLASS_COLOR} roughness={0.1} metalness={0.4} />
-      </mesh>
-      {/* 뒷 유리 */}
-      <mesh position={[0, 1.05, 1.32]}>
-        <boxGeometry args={[1.42, 0.36, 0.08]} />
-        <meshStandardMaterial color={GLASS_COLOR} roughness={0.1} metalness={0.4} />
-      </mesh>
-      {/* 바퀴 4개 */}
-      {([[-0.85, 1.3], [0.85, 1.3], [-0.85, -1.3], [0.85, -1.3]] as const).map(([wx, wz], i) => (
-        <mesh key={i} position={[wx, 0.3, wz]} rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.3, 0.3, 0.22, 12]} />
-          <meshStandardMaterial color="#1F2937" roughness={0.9} />
-        </mesh>
-      ))}
-    </group>
-  );
-}
-
 function TreeMesh({ position, scale = 1 }: { position: [number, number, number]; scale?: number }) {
   return (
     <group position={position} scale={scale}>
@@ -1707,72 +1290,6 @@ function TreeMesh({ position, scale = 1 }: { position: [number, number, number];
       </mesh>
     </group>
   );
-}
-
-function BasementBoxes({
-  bldSide,
-  levels,
-  offsetZ,
-}: {
-  bldSide: number;
-  levels: number;
-  offsetZ: number;
-}) {
-  if (levels <= 0) return null;
-  const ceilLv = Math.ceil(levels);
-  const items: React.ReactNode[] = [];
-  const boxH = FLOOR_HEIGHT_M * 0.9;
-  for (let i = 0; i < ceilLv; i++) {
-    const portion = i + 1 <= levels ? 1 : levels - i;
-    if (portion <= 0) break;
-    const h = boxH * portion;
-    const y = -(i * boxH + h / 2) - 0.1;
-    items.push(
-      <group key={`b-${i}`} position={[0, y, offsetZ]}>
-        <mesh>
-          <boxGeometry args={[bldSide, h, bldSide]} />
-          <meshStandardMaterial
-            color={PARKING_COLOR}
-            roughness={0.85}
-            transparent
-            opacity={0.8}
-          />
-        </mesh>
-        <BoxEdges side={[bldSide, h, bldSide]} color={PARKING_EDGE} />
-        {/* 지하 자동차 */}
-        {h >= 2 && (() => {
-          const slotW = 2.6, slotD = 5.5;
-          const carCols = Math.max(1, Math.floor(bldSide / slotW));
-          const carRows = Math.max(1, Math.floor(bldSide / slotD));
-          const carsShown = Math.min(carCols * carRows, 8);
-          return Array.from({ length: carsShown }, (_, ci) => {
-            const col = ci % carCols;
-            const row = Math.floor(ci / carCols);
-            const cx = -bldSide / 2 + col * slotW + slotW / 2;
-            const cz = -bldSide / 2 + row * slotD + slotD / 2;
-            return (
-              <CarMesh
-                key={ci}
-                position={[cx, -h / 2 + 0.07, cz]}
-                rotY={row % 2 === 1 ? Math.PI : 0}
-                color={CAR_COLORS[ci % CAR_COLORS.length]}
-              />
-            );
-          });
-        })()}
-        <Text
-          position={[0, 0, bldSide / 2 + 0.05]}
-          fontSize={Math.min(1.4, h * 0.5)}
-          color="#1F2937"
-          anchorX="center"
-          anchorY="middle"
-        >
-          {`B${i + 1}`}
-        </Text>
-      </group>,
-    );
-  }
-  return <>{items}</>;
 }
 
 /* ───────── 실형상 (연속지적도 폴리곤) 렌더 — Phase A ─────────
@@ -1803,7 +1320,7 @@ function ParcelLot({ shape }: { shape: ParcelShape }) {
   return (
     <group>
       <mesh geometry={geom} position={[0, 0.015, 0]} receiveShadow>
-        <meshStandardMaterial color={LOT_COLOR} roughness={1} />
+        <meshStandardMaterial color={LOT_COLOR} roughness={1} {...HOLE} />
       </mesh>
       <Line
         points={outline}
@@ -1828,362 +1345,6 @@ function ParcelLot({ shape }: { shape: ParcelShape }) {
           gapSize={0.6}
         />
       ))}
-    </group>
-  );
-}
-
-/** 층 하나: 폴리곤 압출 + 유리 밴드 + 상단 윤곽선 */
-function ExtrudedFloor({
-  pts,
-  baseY,
-  h,
-  color,
-  glassColor,
-  edgeColor,
-  withGlass,
-}: {
-  pts: Pt[];
-  baseY: number;
-  h: number;
-  color: string;
-  glassColor: string;
-  edgeColor: string;
-  withGlass: boolean;
-}) {
-  const geom = useMemo(() => {
-    const g = new THREE.ExtrudeGeometry(shapeFromPts(pts), {
-      depth: h,
-      bevelEnabled: false,
-    });
-    g.rotateX(-Math.PI / 2);
-    return g;
-  }, [pts, h]);
-  const glassGeom = useMemo(() => {
-    if (!withGlass) return null;
-    const g = new THREE.ExtrudeGeometry(shapeFromPts(scalePolygon(pts, 1.015)), {
-      depth: h * 0.4,
-      bevelEnabled: false,
-    });
-    g.rotateX(-Math.PI / 2);
-    return g;
-  }, [pts, h, withGlass]);
-  const topOutline = useMemo(
-    () =>
-      [...pts, pts[0]].map(
-        ([x, y]) => [x, baseY + h + 0.02, -y] as [number, number, number],
-      ),
-    [pts, baseY, h],
-  );
-  return (
-    <group>
-      <mesh geometry={geom} position={[0, baseY, 0]} castShadow>
-        <meshStandardMaterial color={color} roughness={0.85} side={THREE.DoubleSide} />
-      </mesh>
-      {glassGeom && (
-        <mesh geometry={glassGeom} position={[0, baseY + h * 0.3, 0]}>
-          <meshStandardMaterial
-            color={glassColor}
-            roughness={0.12}
-            metalness={0.35}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-      )}
-      <Line points={topOutline} color={edgeColor} lineWidth={1} />
-    </group>
-  );
-}
-
-/** 건물 매스: 실형상 footprint(√건폐율 축소 근사)를 층별 압출.
-    일조권 사선은 층 높이별 후퇴선(최북단 − s)으로 폴리곤을 클리핑해 표현. */
-function ParcelMass({
-  shape,
-  covPct,
-  floors,
-  sunOn,
-  rule,
-  massColor,
-  glassColor,
-  edgeColor,
-  useIcon,
-  useLabel,
-  groundSpaces = 0,
-  groundParkingArea = 0,
-  piloti = false,
-}: {
-  shape: ParcelShape;
-  covPct: number;
-  floors: number;
-  sunOn: boolean;
-  rule: SunlightRule;
-  massColor: string;
-  glassColor: string;
-  edgeColor: string;
-  useIcon: string;
-  useLabel: string;
-  groundSpaces?: number;
-  groundParkingArea?: number;
-  piloti?: boolean;
-}) {
-  const fp = useMemo(
-    () => scalePolygon(shape.pts, Math.sqrt(Math.max(covPct, 1) / 100)),
-    [shape, covPct],
-  );
-  const fpBounds = useMemo(() => polygonBounds(fp), [fp]);
-
-  // 정북측 인접 대지경계선 = 필지 로컬 좌표의 북쪽 끝(y 최대).
-  // ⚠️ 건축법 시행령 제86조 제1항 (법령 MCP로 현행본 확인, 2026-08-30):
-  //   1. 높이 10m 이하 부분 — 경계선에서 1.5m 이상
-  //   2. 높이 10m 초과 부분 — 경계선에서 해당 부분 높이의 1/2 이상
-  // 이격의 기준은 "인접 대지경계선"이다. 예전 코드는 축소된 건축면적의
-  // 북쪽 끝(fpBounds.maxY)을 기준으로 h/2−1.5를 빼서, 필지 꽉 채운 경우
-  // 상층부가 법정치보다 1.5m 덜 물러났다(위법 매스). 경계선 기준 절대값으로 교정.
-  // (조례로 더 큰 이격을 정할 수 있으므로 1.5m는 최소치 — UI에 조례 확인 문구)
-  const northY = shape.bounds.maxY;
-
-  const items: React.ReactNode[] = [];
-  const ceilFloors = Math.ceil(floors);
-  const h1 = useSimulatorStore((s) => s.floor1HeightM);
-  const ht = useSimulatorStore((s) => s.typicalFloorHeightM);
-  const baseOf = (i: number) => (i === 0 ? 0 : h1 + (i - 1) * ht);
-  const hOf = (i: number) => (i === 0 ? h1 : ht);
-  const massTopM = ceilFloors > 0 ? baseOf(ceilFloors - 1) + hOf(ceilFloors - 1) : 0;
-  let topPts: Pt[] = fp;
-  let topY = 0;
-  let topRequired = 0;
-  const labelStep = floorLabelStep(ceilFloors);
-  const se = southEdge(fp);
-  const labelX = se ? se.mid[0] + se.nx * 0.16 : fpBounds.minX + 0.9;
-  const labelZ = se ? -(se.mid[1] + se.ny * 0.16) : -fpBounds.minY + 0.14;
-  const labelRot = se ? se.rotY : 0;
-  for (let i = 0; i < ceilFloors; i++) {
-    const fH = baseOf(i) + hOf(i); // 층 상단 높이 기준(층 내 최엄격 지점) — 보수적 근사
-    const required = requiredSetbackM(fH, rule);
-    const clipped = sunOn ? clipPolygonBelowY(fp, northY - required) : fp;
-    if (clipped.length < 3) break;
-    const portion = i + 1 <= floors ? 1 : floors - i;
-    // 부분층: 바닥면적 비율만큼 도형을 축소, 높이는 층고 전체
-    const pts = portion > 0 && portion < 0.999 ? scalePolygon(clipped, Math.sqrt(portion)) : clipped;
-    if (portion > 0) {
-      topPts = pts;
-      topY = baseOf(i) + hOf(i);
-      topRequired = sunOn ? required : 0;
-      if (i % labelStep === 0 || i === ceilFloors - 1) {
-        items.push(
-          <FloorLabel key={`fl-${i}`} i={i} x={labelX} z={labelZ} color={edgeColor} rotY={labelRot} anchorX="center" />,
-        );
-      }
-    }
-    if (portion <= 0) break;
-    const floorH = hOf(i);
-    items.push(
-      <ExtrudedFloor
-        key={i}
-        pts={pts}
-        baseY={baseOf(i)}
-        h={floorH}
-        color={massColor}
-        glassColor={glassColor}
-        edgeColor={edgeColor}
-        withGlass={portion >= 1 && floorH >= 2.5}
-      />,
-    );
-  }
-
-  const hM = massTopM;
-
-  // 1층 지상주차 — 실형상 footprint 남측 밴드에 반투명 표시 + 자동차 배치.
-  // 박스 모드(BuildingMass Day10)와 동일한 시각 문법: 필로티는 더 투명하게.
-  const parking = (() => {
-    if (groundParkingArea <= 0) return null;
-    const width = fpBounds.maxX - fpBounds.minX;
-    const depth = fpBounds.maxY - fpBounds.minY;
-    if (width < 2 || depth < 2) return null;
-    const bandM = Math.min(depth, groundParkingArea / width);
-    const cx0 = (fpBounds.minX + fpBounds.maxX) / 2;
-    const bandCenterY = fpBounds.minY + bandM / 2;
-    const slotW = 2.6;
-    const slotD = 5.5;
-    const cols = Math.max(1, Math.floor(width / slotW));
-    const rows = Math.max(1, Math.floor(bandM / slotD));
-    const shown = Math.min(groundSpaces, cols * rows, 30);
-    return (
-      <group>
-        <mesh position={[cx0, FLOOR_HEIGHT_M / 2, -bandCenterY]}>
-          <boxGeometry args={[width, FLOOR_HEIGHT_M, bandM]} />
-          <meshStandardMaterial
-            color={PARKING_COLOR}
-            transparent
-            opacity={piloti ? 0.25 : 0.5}
-            roughness={0.8}
-          />
-        </mesh>
-        {Array.from({ length: shown }, (_, i) => {
-          const col = i % cols;
-          const row = Math.floor(i / cols);
-          const carX = fpBounds.minX + col * slotW + slotW / 2;
-          const carY = fpBounds.minY + row * slotD + slotD / 2;
-          return (
-            <CarMesh
-              key={i}
-              position={[carX, 0.07, -carY]}
-              rotY={row % 2 === 1 ? Math.PI : 0}
-              color={CAR_COLORS[i % CAR_COLORS.length]}
-            />
-          );
-        })}
-        <Html
-          position={[cx0, FLOOR_HEIGHT_M + 0.5, -bandCenterY]}
-          center
-          distanceFactor={30}
-          style={{ pointerEvents: "none" }}
-        >
-          <div
-            style={{
-              background: "white",
-              border: "2px solid #d97757",
-              borderRadius: 4,
-              padding: "2px 6px",
-              fontSize: 11,
-              fontWeight: 600,
-              whiteSpace: "nowrap",
-              color: "#993C1D",
-            }}
-          >
-            <Icon name="car" /> 1층 주차 {groundSpaces}대{piloti ? " (필로티)" : " (벽체식)"}
-          </div>
-        </Html>
-      </group>
-    );
-  })();
-
-  const fpW = fpBounds.maxX - fpBounds.minX;
-  const fpD = fpBounds.maxY - fpBounds.minY;
-  const topNorthY = topPts.length >= 3 ? polygonBounds(topPts).maxY : fpBounds.maxY;
-
-  return (
-    <group>
-      {items}
-      {floors > 0 && topPts.length >= 3 && <RoofSlab pts={topPts} y={topY} color={massColor} />}
-      {parking}
-      {/* 치수 — 폭·깊이(바닥)·높이(모서리)·정북 이격(최상층) */}
-      {floors > 0 && fpW > 3 && (
-        <Dimension
-          from={[fpBounds.minX, 0.1, -fpBounds.minY + 2.0]}
-          to={[fpBounds.maxX, 0.1, -fpBounds.minY + 2.0]}
-          tickDir={[0, 0, 1]}
-          label={`${fpW.toFixed(1)}m`}
-          flat
-          fontSize={Math.min(1.2, Math.max(0.8, fpW * 0.06))}
-        />
-      )}
-      {floors > 0 && fpD > 3 && (
-        <Dimension
-          from={[fpBounds.maxX + 2.0, 0.1, -fpBounds.minY]}
-          to={[fpBounds.maxX + 2.0, 0.1, -fpBounds.maxY]}
-          tickDir={[1, 0, 0]}
-          label={`${fpD.toFixed(1)}m`}
-          flat
-          fontSize={Math.min(1.2, Math.max(0.8, fpD * 0.06))}
-        />
-      )}
-      {floors > 0 && hM > 2 && (
-        <Dimension
-          from={[fpBounds.maxX + 0.9, 0, -fpBounds.minY + 0.9]}
-          to={[fpBounds.maxX + 0.9, hM, -fpBounds.minY + 0.9]}
-          tickDir={[1, 0, 0]}
-          label={`H ${hM.toFixed(1)}m · ${Math.ceil(floors)}층`}
-          fontSize={Math.min(1.3, Math.max(0.9, hM * 0.05))}
-        />
-      )}
-      {sunOn && floors > 0 && topRequired >= 1.5 && (
-        <Dimension
-          from={[(fpBounds.minX + fpBounds.maxX) / 2, topY + 0.5, -northY]}
-          to={[(fpBounds.minX + fpBounds.maxX) / 2, topY + 0.5, -topNorthY]}
-          tickDir={[1, 0, 0]}
-          label={`정북 이격 ${(northY - topNorthY).toFixed(1)}m (법정 ${topRequired.toFixed(1)}m 이상)`}
-          color={DANGER}
-          fontSize={Math.min(1.2, Math.max(0.8, fpW * 0.05))}
-        />
-      )}
-      {sunOn && hM > 0 && (
-        <SunlightEnvelopeParcel
-          northY={northY}
-          minY={fpBounds.minY}
-          xMin={fpBounds.minX}
-          xMax={fpBounds.maxX}
-          massH={hM}
-          rule={rule}
-        />
-      )}
-      {floors > 0 && (
-        <Html
-          position={[0, hM + 2.4, 0]}
-          center
-          distanceFactor={34}
-          style={{ pointerEvents: "none" }}
-        >
-          <div
-            style={{
-              background: "white",
-              border: `2px solid ${massColor}`,
-              borderRadius: 5,
-              padding: "2px 7px",
-              fontSize: 12,
-              fontWeight: 700,
-              whiteSpace: "nowrap",
-              color: edgeColor,
-            }}
-          >
-            <Icon name={useIcon} /> {useLabel} · 실형상
-          </div>
-        </Html>
-      )}
-    </group>
-  );
-}
-
-/** ⑥ 가설계 코어 타워 — 기준층 코어면적을 정사각 근사해 옥탑(+1.2m)까지 표시. */
-function CoreTower({
-  coreSqm,
-  maxSide,
-  heightM,
-  z,
-}: {
-  coreSqm: number;
-  maxSide: number;
-  heightM: number;
-  z: number;
-}) {
-  const side = Math.min(Math.sqrt(Math.max(coreSqm, 1)), Math.max(maxSide, 2));
-  const h = heightM + 1.2; // 옥탑 계단실 돌출
-  return (
-    <group position={[0, h / 2, z]}>
-      <mesh castShadow>
-        <boxGeometry args={[side, h, side]} />
-        <meshStandardMaterial color="#8B8F96" roughness={0.9} />
-      </mesh>
-      <Html
-        position={[0, h / 2 + 0.8, 0]}
-        center
-        distanceFactor={38}
-        style={{ pointerEvents: "none" }}
-      >
-        <div
-          style={{
-            background: "rgba(255,255,255,0.92)",
-            border: "1px solid #6B7280",
-            borderRadius: 4,
-            padding: "1px 5px",
-            fontSize: 10,
-            fontWeight: 700,
-            whiteSpace: "nowrap",
-            color: "#374151",
-          }}
-        >
-          코어 {Math.round(coreSqm)}㎡
-        </div>
-      </Html>
     </group>
   );
 }
@@ -2288,7 +1449,7 @@ function RoadSurfaces({
       {geoms.map((g, i) => (
         // Shape(x=동, y=북) → X축 -90° 회전 = 씬 (x, 높이, -북). 위성 바닥(-0.15)보다 살짝 위에 깔아 z-fighting 방지
         <mesh key={i} geometry={g} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]} receiveShadow>
-          <meshStandardMaterial color={ROAD_COLOR} roughness={0.95} transparent opacity={0.92} />
+          <meshStandardMaterial color={ROAD_COLOR} roughness={0.95} transparent opacity={0.4} />
         </mesh>
       ))}
       {label && (
@@ -2309,7 +1470,7 @@ function RoadSurfaces({
   );
 }
 
-function Neighborhood({ shape }: { shape: ParcelShape }) {
+function Neighborhood({ shape, heightM }: { shape: ParcelShape; heightM: number }) {
   const [items, setItems] = useState<NeighborLocal[] | null>(null);
 
   useEffect(() => {
@@ -2377,9 +1538,31 @@ function Neighborhood({ shape }: { shape: ParcelShape }) {
     };
   }, [geoms]);
 
+  // 카메라와 우리 건물 사이를 막는 이웃 건물은 옅게 비친다
+  const spots = useMemo(() => (items ?? []).map((b) => {
+    const q = polygonBounds(b.pts);
+    return { x: (q.minX + q.maxX) / 2, z: -(q.minY + q.maxY) / 2, r: Math.hypot(q.maxX - q.minX, q.maxY - q.minY) / 2, h: b.floors * FLOOR_HEIGHT_M };
+  }), [items]);
+  const targetR = Math.max(shape.bounds.maxX - shape.bounds.minX, shape.bounds.maxY - shape.bounds.minY) / 2;
+  const box = useRef<THREE.Group>(null);
+  useFrame(({ camera, invalidate }, dt) => {
+    let moving = false;
+    box.current?.children.forEach((c, i) => {
+      const spot = spots[i], mesh = c as THREE.Mesh;
+      if (!spot) return;
+      const m = mesh.material as THREE.MeshStandardMaterial;
+      const want = blocksView(camera.position.toArray(), [0, heightM * 0.45, 0], targetR, spot) ? 0.07 : 1;
+      if (Math.abs(m.opacity - want) < 0.01) { m.opacity = want; } else { m.opacity += (want - m.opacity) * Math.min(1, dt * 6); moving = true; }
+      const clear = m.opacity < 0.98;
+      if (m.transparent !== clear) { m.transparent = clear; m.depthWrite = !clear; m.needsUpdate = true; }
+      if (mesh.children[0]) mesh.children[0].visible = m.opacity > 0.5;
+    });
+    if (moving) invalidate();
+  });
+
   if (!items) return null;
   return (
-    <group name="neighborhood">
+    <group name="neighborhood" ref={box}>
       {geoms.map((g, i) => (
         // Shape(x=동, y=북) 평면을 X축 -90° 회전 → (x, 높이, -북) = 씬 좌표 규약
         <mesh

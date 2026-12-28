@@ -42,9 +42,9 @@ export async function tryCapture3D(): Promise<Capture3DResult | null> {
   try {
     // 1) 외부 Tabs: "규모 검토" 활성
     activateTabByText(["규모 검토"]);
-    // 2) 짧은 대기 후 ScaleVisualizer의 내부 Tabs: "3D 360°" 활성
+    // 2) 짧은 대기 후 ScaleVisualizer의 내부 Tabs: "3D 빌드" 활성
     await new Promise((r) => setTimeout(r, 150));
-    activateTabByText(["3D 360°"]);
+    activateTabByText(["3D 빌드"]);
     // 3) Canvas 마운트(동적 import 완료 + 첫 프레임) 대기 — 고정 지연 대신 등록 여부를 폴링
     const fn = await waitForCapture3D();
     if (!fn) {

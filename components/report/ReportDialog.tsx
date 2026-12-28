@@ -347,7 +347,7 @@ export function ReportDialog() {
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger
         render={
-          <Button size="sm" className="gap-1.5 bg-[#993C1D] hover:bg-[#7A2F16]">
+          <Button size="sm" className="gap-1.5 bg-[#993C1D] text-white hover:bg-[#7A2F16]">
             <FileTextIcon className="size-4" />
             보고서 생성
           </Button>
@@ -538,7 +538,7 @@ function IdleView({
 
       {sections.viz3d && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-[11.5px] text-amber-900 leading-relaxed">
-          <Icon name="idea" /> 보고서에는 현재 화면의 <b>3D 매스 모습</b>이 함께 캡쳐됩니다. 분석 전에 원하는 각도로 회전해 두세요. (시뮬레이터 → 규모 검토 → 3D 360° 탭)
+          <Icon name="idea" /> 보고서에는 현재 화면의 <b>3D 매스 모습</b>이 함께 캡쳐됩니다. 분석 전에 원하는 각도로 회전해 두세요. (시뮬레이터 → 규모 검토 → 3D 빌드 탭)
         </div>
       )}
 
