@@ -21,6 +21,7 @@ export default function KakaoMapPicker(props: MapPickerProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<any>(null);
   const polysRef = useRef<any[]>([]);
+  const heldCenterRef = useRef<any>(null); // 지도가 숨은 동안 들고 있는 중심
   const pickRef = useRef(pickAt);
   useEffect(() => {
     pickRef.current = pickAt;
@@ -44,7 +45,8 @@ export default function KakaoMapPicker(props: MapPickerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 최초 1회 생성
   }, []);
 
-  // 다른 탭에 가려졌다 돌아오거나 폭이 바뀌면 다시 맞춘다 — 안 하면 타일이 잘리고 중심이 어긋난다
+  // 다른 탭에 가려졌다 돌아오거나 폭이 바뀌면 다시 맞춘다 — 안 하면 타일이 잘리고 중심이 어긋난다.
+  // 숨은 동안 창 크기가 바뀌면 카카오가 크기를 0으로 다시 재서 getCenter 가 반 화면 밀린다 → 숨는 순간의 중심을 쓴다.
   useEffect(() => {
     const box = boxRef.current;
     if (!box) return;
@@ -54,8 +56,12 @@ export default function KakaoMapPicker(props: MapPickerProps) {
       const now = `${box.clientWidth}x${box.clientHeight}`;
       if (!map || now === seen) return;
       seen = now;
-      if (box.clientWidth === 0) return;
-      const center = map.getCenter();
+      if (box.clientWidth === 0) {
+        heldCenterRef.current = map.getCenter();
+        return;
+      }
+      const center = heldCenterRef.current ?? map.getCenter();
+      heldCenterRef.current = null;
       map.relayout();
       map.setCenter(center);
     });
@@ -83,8 +89,10 @@ export default function KakaoMapPicker(props: MapPickerProps) {
     const kakao = (window as any).kakao;
     const map = mapRef.current;
     if (!kakao?.maps || !map || !parcelShape) return;
+    const target = new kakao.maps.LatLng(parcelShape.centerLat, parcelShape.centerLon);
     map.setLevel(2);
-    map.panTo(new kakao.maps.LatLng(parcelShape.centerLat, parcelShape.centerLon));
+    if (heldCenterRef.current) heldCenterRef.current = target; // 숨은 동안 — 다시 보일 때 맞춘다
+    else map.panTo(target);
   }, [parcelShape]);
 
   // 폴리곤 다시 그리기 — 확정(코랄) / 단일 후보(파란 점선) / 다중 선택(파란 실선)
