@@ -193,7 +193,7 @@ export function CostResults() {
             <Learn
               title="대체산림자원조성비 계산 공식"
               desc="산지를 전용할 때 훼손되는 산림자원의 가치를 보전하기 위해 부담하는 금액입니다. 실제 단가는 산림청 고시와 산지 구분을 확인해야 합니다."
-              formula="전용면적(㎡) × [(기본 단위금액 + 공시지가 × 반영률) × (1 + 보전산지 가산율)] × (1 − 감면율)"
+              formula="전용면적(㎡) × [기본 단위금액 × (1 + 보전산지 가산율) + min(공시지가 × 반영률, 8,340원)] × (1 − 감면율)"
               rows={[
                 ["전용면적", `${s.forestArea.toLocaleString("ko-KR")}㎡`],
                 ["기본 단위금액", `${s.forestBase.toLocaleString("ko-KR")}원/㎡`],
