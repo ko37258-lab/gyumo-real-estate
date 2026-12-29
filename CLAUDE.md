@@ -258,6 +258,7 @@ TOSS_SECRET_KEY=
   - `lib/pdf/pageFillPlan.ts`(숫자 계산) + `lib/pdf/pageFill.tsx`(`FillBlock`·`planFill`·`FilledPage`): 덩어리 높이를 먼저 재고 쪽을 나눈 뒤, 남는 높이를 그림·표 줄·상자가 나눠 갖는다. 덩어리는 쪽 경계에서 잘리지 않는다. 문서는 `async createXxxDocument()` 로 만든다(높이를 재야 해서 비동기).
   - 이행강제금·일조는 `components/report/ShortReport.tsx` 공통 틀 — 글자 크기를 0.95~1.32배로 바꿔 보고 가장 잘 차는 것을 고른다. 한장 보고서는 세 열을 따로 채우고, 자리가 남으면 전제·층별 줄을 더 싣는다(말줄임 「…」 없앰).
   - 글꼴을 woff → otf 로: PDF 계산 69초 → 1.4초(Node 실측).
+  - 실제 주소(서교동 395-166) 운영 확인 뒤 보완: 3D 매스 칸은 그림(4:3)+옆 핵심값 네 줄로 양옆 빈칸을 없앴고, 칸이 더 길어지면 그림을 자르지 않고 바닥에 붙이고 위를 하늘색으로 잇는다. 지번 조회 지목 칸에 아이콘 이름이 글자로 찍히던 것(`house`)도 고침.
   - 시험: `reportLayout`·`onePagerPdf`·`shortReports`·`pageFillPlan` 이 표본 PDF 를 실제로 그려 쪽마다 바닥까지 찼는지·겹침·넘침을 검사한다. 결과 PDF 는 `tmp/report-check/`(커밋 안 함).
 
 - **2026-11-04** — **VWorld 키 장애 복구 + 키 오류를 자료 없음으로 삼키지 않기 + 취락지구 건폐율·용적률 반영** (대표님 지시, 계기: 제주시 한경면 조수리 364-3).

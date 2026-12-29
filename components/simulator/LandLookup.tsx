@@ -1109,7 +1109,7 @@ export function LandLookup({
                 <div className="rounded-md bg-card border border-border p-2.5">
                   <div className="flex items-baseline gap-2">
                     <span className="text-base">
-                      {getJimokInfo(jimokName).emoji}
+                      <Icon name={getJimokInfo(jimokName).emoji || "question"} />
                     </span>
                     <div className="flex-1 min-w-0">
                       <div className="text-[10px] text-muted-foreground">지목</div>

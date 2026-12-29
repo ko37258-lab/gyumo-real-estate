@@ -1153,6 +1153,12 @@ function scaleBlocks({ input, brand, sec }: Ctx): FillBlock[] {
 
   if (input.visualization3D) {
     const main = input.visualization3D;
+    const massFacts: Rows2 = [
+      ["층수 · 높이", `${s.floorLabel ?? "-"} · ${(s.heightM ?? 0).toFixed(1)}m`],
+      ["1층 층바닥면적", formatArea(s.buildingArea)],
+      ["지상 연면적 (추정)", formatArea(s.actualFloorArea)],
+      ["주차", `지상 ${s.groundSpaces}대 · 지하 ${s.basementSpaces}대`],
+    ];
     const views = input.visualization3DViews;
     const sides = [
       views?.south ? { src: views.south, cap: "남측(도로) 정면 — 층 번호·높이" } : null,
@@ -1171,8 +1177,25 @@ function scaleBlocks({ input, brand, sec }: Ctx): FillBlock[] {
       render: (x) => (
         <>
           <H3>(d) 3D 매스 시각화</H3>
-          <View style={[styles.frame, { backgroundColor: COLORS.CREAM, padding: 8 }]}>
-            <PdfImage src={main} style={{ width: "100%", height: 170 + x, objectFit: "contain" }} />
+          {/* 3D 는 4:3 이라 한 줄을 혼자 쓰면 양옆이 빈다 — 그림은 칸을 꽉 채우고 옆에 읽는 값을 붙인다 */}
+          <View style={[styles.frame, { flexDirection: "row", height: 186 + x }]}>
+            {/* 칸이 4:3 보다 길어지면 그림을 자르지 않고, 바닥에 붙인 뒤 위를 하늘색으로 이어 준다 */}
+            <View style={{ width: Math.min(365, ((184 + x) * 4) / 3), height: 184 + x }}>
+              <View style={{ height: (184 + x) / 2, backgroundColor: "#E9EEF4" }} />
+              <View style={{ height: (184 + x) / 2, backgroundColor: "#EAEAE8" }} />
+              <PdfImage
+                src={main}
+                style={{ position: "absolute", top: 0, left: 0, width: Math.min(365, ((184 + x) * 4) / 3), height: 184 + x, objectFit: "contain", objectPositionY: "100%" }}
+              />
+            </View>
+            <View style={{ flex: 1, backgroundColor: COLORS.CREAM, paddingHorizontal: 14, paddingVertical: 10, justifyContent: "space-around" }}>
+              {massFacts.map(([k, v]) => (
+                <View key={k}>
+                  <PdfText style={{ fontSize: 8.5, color: COLORS.GRAY, fontFamily: T }}>{k}</PdfText>
+                  <PdfText style={{ fontSize: 10.5, fontWeight: 700, marginTop: 2, color: COLORS.DARK, fontFamily: T }}>{v}</PdfText>
+                </View>
+              ))}
+            </View>
           </View>
           {sides.length === 0 ? note : null}
         </>
