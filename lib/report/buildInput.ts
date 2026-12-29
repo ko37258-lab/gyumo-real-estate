@@ -18,7 +18,7 @@ import { estimateRevenue } from "@/lib/report/revenue";
 import { computePlan, floorLabel } from "@/lib/plan/computePlan";
 import { planInputsFromState } from "@/lib/plan/usePlan";
 import { computeCostSnapshot, computeProfitSnapshot, computeLandPriceScenarios } from "@/lib/plan/finance";
-import { scaleConstraintsFrom, ALWAYS_UNVERIFIED } from "@/lib/plan/scaleConstraints";
+import { scaleConstraintsFrom, unresolvedNotes, ALWAYS_UNVERIFIED } from "@/lib/plan/scaleConstraints";
 import { limitsWithSettlement, settlementSourceText } from "@/lib/settlement";
 import { todayYmd } from "@/lib/calc/sunlight";
 import { determineAddressStatus } from "@/lib/report/dataStatus";
@@ -133,7 +133,7 @@ export function buildReportInputs(): ReportInputs {
         cost: costSnap,
         profit,
         usage: sim.parkingUsage,
-        unresolvedRegulations: constraints.fetched ? constraints.items.map((c) => c.label) : ["토지이용계획 미조회"],
+        unresolvedRegulations: unresolvedNotes(constraints),
       });
   const profitResult = profitSnap?.result ?? null;
   const effectiveLoanAmountEok = profitSnap?.loanAmountEok ?? 0;
@@ -302,7 +302,7 @@ export function buildReportInputs(): ReportInputs {
       totalFloorArea: plan.totalFloorAreaSqm,
       constraints: {
         fetched: constraints.fetched,
-        items: constraints.items.map((c) => ({ label: c.label, effect: c.effect, where: c.where })),
+        items: constraints.items.map((c) => ({ label: c.label, effect: c.effect, where: c.where, pending: c.pending })),
       },
       alwaysUnverified: ALWAYS_UNVERIFIED.map((c) => ({ label: c.label, effect: c.effect, where: c.where })),
     },

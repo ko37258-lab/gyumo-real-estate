@@ -2552,10 +2552,12 @@ function plainSummaryLines(input: ReportInputs): string[] {
   }
   if (!fetched) {
     lines.push("토지이용계획을 조회하지 않아 지구단위계획·높이 제한 등 반영 여부를 판단할 수 없습니다.");
-  } else if (unresolved.length > 0) {
-    lines.push(
-      `다음 항목이 확인되기 전까지 이 규모는 확정할 수 없습니다: ${unresolved.map((c) => c.label).join(", ")}.`,
-    );
+  } else {
+    const names = (list: typeof unresolved) => list.map((c) => c.label).join(", ");
+    const scaleItems = unresolved.filter((c) => !c.pending);
+    const otherItems = unresolved.filter((c) => c.pending);
+    if (scaleItems.length > 0) lines.push(`다음 항목이 확인되기 전까지 이 규모는 확정할 수 없습니다: ${names(scaleItems)}.`);
+    if (otherItems.length > 0) lines.push(`규모와 별도로 취득 절차·세금·행위제한을 확인할 항목: ${names(otherItems)}.`);
   }
   lines.push(
     `법정 주차는 ${s.parkingSpaces}대(면적계수 추정, 배치 검토 전)이며, 건축·부대비 소계는 약 ${(input.cost.total / 1e8).toFixed(1)}억원(토지비·금융비 제외)입니다.`,

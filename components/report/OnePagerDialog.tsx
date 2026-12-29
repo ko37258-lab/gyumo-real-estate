@@ -38,6 +38,7 @@ import { warmUpPdfWorker, generateOnePagerInWorker } from "@/lib/pdf/pdfWorkerCl
 import { getBrandConfig } from "@/lib/branding/storage";
 import {
   getReporterProfile,
+  hasReporterInfo,
   saveReporterProfile,
   type ReporterProfile,
 } from "@/lib/report/reporter";
@@ -270,6 +271,11 @@ export function OnePagerDialog() {
                 이 브라우저에만 저장 · 만들 때 자동 저장됩니다
               </span>
             </div>
+            {!hasReporterInfo(reporter) && (
+              <p className="text-[11px] text-amber-700 break-keep">
+                비워 두면 보고서 하단에 기본 회사 정보만 들어갑니다.
+              </p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 [&>*]:min-w-0">
               {FIELDS.map((f) => (
                 <div key={f.key} className="space-y-1">

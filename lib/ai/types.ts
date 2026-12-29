@@ -188,7 +188,7 @@ export interface ReportInputs {
     /** 총연면적(지상+지하 추정) */
     totalFloorArea?: number;
     /** 규모에 영향을 주는 미확인 규제 — fetched=false 면 토지이용계획 미조회 */
-    constraints?: { fetched: boolean; items: Array<{ label: string; effect: string; where: string }> };
+    constraints?: { fetched: boolean; items: Array<{ label: string; effect: string; where: string; pending?: string }> };
     alwaysUnverified?: Array<{ label: string; effect: string; where: string }>;
   };
   cost: {

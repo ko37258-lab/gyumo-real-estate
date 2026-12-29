@@ -73,7 +73,7 @@ export function clearReporterProfile(): void {
   emitChange();
 }
 
-/** 입력이 하나라도 있는지 — 비어 있으면 보고서 하단 띠에 안내 문구를 띄운다 */
+/** 입력이 하나라도 있는지 — 비어 있으면 한장 보고서 창에서 안내한다(보고서 종이에는 찍지 않는다) */
 export function hasReporterInfo(p: ReporterProfile): boolean {
   return Object.values(p).some((v) => v.trim().length > 0);
 }

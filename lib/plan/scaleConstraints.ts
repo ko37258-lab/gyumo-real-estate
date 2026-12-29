@@ -10,6 +10,8 @@ export interface ScaleConstraint {
   effect: string;
   /** 어디서 확인하는지 */
   where: string;
+  /** 규모가 아니라 취득 절차·세금 등에 걸리는 규제 — 확인 전에 무엇이 달라지는지. 없으면 규모가 바뀔 수 있는 규제다. */
+  pending?: string;
 }
 
 const PATTERNS: Array<{ re: RegExp; c: ScaleConstraint }> = [
@@ -29,9 +31,9 @@ const PATTERNS: Array<{ re: RegExp; c: ScaleConstraint }> = [
   // 아래 3종은 "대지 축소·건축 가능 범위"가 아니라 취득·보유 단계의 비용·절차에 영향을 준다
   // (docs/report-trust-audit-20261006.md B7 — 규모 산정엔 안 빠졌지만 사업성·취득 리스크에서
   // 누락되면 안 되는 항목).
-  { re: /토지거래계약에\s*관한\s*허가구역|토지거래허가구역/, c: { key: "land-trade-permit", label: "토지거래계약에관한허가구역", effect: "취득 시 관할청 허가 필요 · 일정기간 자기이용의무(전매·임대 제한 가능)", where: "관할 구청 토지거래허가 담당" } },
-  { re: /과밀억제권역/, c: { key: "overconcentration", label: "과밀억제권역", effect: "법인의 부동산 취득 시 취득세 중과(최대 3배) 가능성 — 토지 취득부대비에 반영 필요", where: "지방세법 제13조 · 수도권정비계획법" } },
-  { re: /폐기물매립시설\s*설치제한지역/, c: { key: "waste-facility", label: "폐기물매립시설 설치제한지역(저촉)", effect: "폐기물처리시설 관련 입지 제한 — 저촉 범위·행위제한 확인 필요", where: "폐기물시설촉진법 · 한강수계법 등 해당 법령" } },
+  { re: /토지거래계약에\s*관한\s*허가구역|토지거래허가구역/, c: { key: "land-trade-permit", label: "토지거래계약에관한허가구역", effect: "일정 면적을 넘으면 계약 전 시·군·구 허가 필요 · 허가받은 목적대로 이용할 의무", where: "부동산 거래신고 등에 관한 법률 제11조·제17조 · 관할 시·군·구", pending: "허가 여부와 이용의무에 따라 취득 일정·활용이 달라질 수 있습니다" } },
+  { re: /과밀억제권역/, c: { key: "overconcentration", label: "과밀억제권역", effect: "법인 설립·지점 설치·전입에 따른 취득이나 본점용 신축 등은 취득세 중과 가능 — 토지 취득부대비에 반영 필요", where: "지방세법 제13조 · 수도권정비계획법", pending: "취득세 중과 대상이면 취득 비용이 늘 수 있습니다" } },
+  { re: /폐기물매립시설\s*설치제한지역/, c: { key: "waste-facility", label: "폐기물매립시설 설치제한지역(저촉)", effect: "폐기물처리시설 관련 입지 제한 — 저촉 범위·행위제한 확인 필요", where: "폐기물시설촉진법 · 한강수계법 등 해당 법령", pending: "저촉 범위와 행위제한 확인이 필요합니다" } },
 ];
 
 /** 조회 여부와 무관하게 이 도구가 확인하지 않는 설계 제약 */
@@ -40,6 +42,12 @@ export const ALWAYS_UNVERIFIED: ScaleConstraint[] = [
   { key: "access", label: "접도·차량 출입 위치", effect: "주차 램프·출입구 배치", where: "현황측량·도로관리청" },
   { key: "core", label: "코어·피난·설비·조경·공개공지", effect: "전용 가능 면적·1층 배치", where: "건축사 배치 검토" },
 ];
+
+/** 사업성 판정 보류 사유에 넣는 미확인 규제 문장 — 화면·PDF 공용 */
+export function unresolvedNotes(cons: { fetched: boolean; items: ScaleConstraint[] }): string[] {
+  if (!cons.fetched) return ["토지이용계획 미조회 — 규모 자체가 바뀔 수 있습니다."];
+  return cons.items.map((c) => `${c.label} — ${c.pending ?? "규모 자체가 바뀔 수 있습니다"}.`);
+}
 
 export function scaleConstraintsFrom(useAttrs: string[] | undefined | null): {
   fetched: boolean;

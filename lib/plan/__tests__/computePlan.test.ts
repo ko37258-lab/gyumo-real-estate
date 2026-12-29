@@ -277,7 +277,7 @@ describe("사업성 판정 — 제목이 배지 문구를 중복하지 않는다
   });
 });
 
-import { scaleConstraintsFrom } from "@/lib/plan/scaleConstraints";
+import { scaleConstraintsFrom, unresolvedNotes } from "@/lib/plan/scaleConstraints";
 describe("미확인 규제 목록", () => {
   const attrs = ["대공방어협조구역", "(한강)폐기물매립시설 설치제한지역(저촉)", "도시지역", "일반상업지역", "지구단위계획구역", "과밀억제권역", "토지거래계약에관한허가구역", "리모델링지구", "가로구역별 최고높이 제한지역"];
   it("역삼동 825-3: 지구단위·최고높이·대공방어 + 취득·보유 단계 리스크 3종(B7)", () => {
@@ -293,6 +293,14 @@ describe("미확인 규제 목록", () => {
       "street-height",
       "waste-facility",
     ]);
+  });
+  it("취득 단계 규제에는 '규모가 바뀐다'고 쓰지 않는다", () => {
+    const note = (label: string) => unresolvedNotes(scaleConstraintsFrom(attrs)).find((n) => n.startsWith(label));
+    expect(note("과밀억제권역")).toMatch(/취득세/);
+    expect(note("토지거래계약에관한허가구역")).toMatch(/허가/);
+    for (const l of ["과밀억제권역", "토지거래계약에관한허가구역", "폐기물매립시설"]) expect(note(l)).not.toMatch(/규모/);
+    expect(note("지구단위계획구역")).toMatch(/규모 자체가 바뀔/);
+    expect(unresolvedNotes(scaleConstraintsFrom(undefined))[0]).toMatch(/미조회/);
   });
   it("도로 저촉은 잡는다", () => {
     expect(scaleConstraintsFrom(["소로2류(폭 8m~10m)(저촉)"]).items.map((i) => i.key)).toContain("conflict");

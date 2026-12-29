@@ -114,6 +114,7 @@ export function computeProfitSnapshot(p: {
   profit: ProfitStoreLike;
   usage: ParkingUsageCode;
   /** 확인되지 않은 규제가 남아 있는지 — 있으면 판정 보류 사유에 넣는다 */
+  /** unresolvedNotes() 가 만든 완성 문장 */
   unresolvedRegulations?: string[];
 }): ProfitSnapshot {
   const { plan, cost, profit } = p;
@@ -160,7 +161,7 @@ export function computeProfitSnapshot(p: {
     (salesPriceSource === "estimate-newbuild-res" || salesPriceSource === "estimate-schematic") &&
     !RESIDENTIAL_USAGES.includes(p.usage)
   ) reasons.push("주거 시세를 비주거 용도(업무·근생 등) 분양가로 쓰고 있습니다 — 해당 용도 비교사례로 바꾸세요.");
-  for (const r of p.unresolvedRegulations ?? []) reasons.push(`미확인 규제: ${r} — 규모 자체가 바뀔 수 있습니다.`);
+  for (const r of p.unresolvedRegulations ?? []) reasons.push(`미확인 규제: ${r}`);
 
   // 제목은 화면·PDF가 별도로 보여주는 상태 배지(판정 보류/손실/여유 부족/이익 발생)를
   // 다시 반복하지 않는다 — "판정 보류 — 사업성 판정 보류 — 주요 가정 확인 전"처럼 같은 말이

@@ -18,7 +18,7 @@ import type { ReportInputs } from "@/lib/ai/types";
 import type { BrandConfig } from "@/lib/branding/types";
 import { DEFAULT_BRAND } from "@/lib/branding/defaults";
 import { buildOnePagerFields, type OnePagerFields, type OnePagerRow } from "@/lib/report/onePager";
-import { EMPTY_REPORTER, hasReporterInfo, type ReporterProfile } from "@/lib/report/reporter";
+import { EMPTY_REPORTER, type ReporterProfile } from "@/lib/report/reporter";
 import { buildReportTitle } from "@/lib/report/dataStatus";
 
 ensurePdfFonts();
@@ -364,7 +364,6 @@ export async function createOnePagerDocument({
   comment,
 }: OnePagerProps): Promise<ReactElement<DocumentProps>> {
   const f: OnePagerFields = buildOnePagerFields(input);
-  const hasReporter = hasReporterInfo(reporter);
   // 제목 — 조회 전(예시값·미조회 입력)이면 주소를 제목으로 쓰지 않고, 사용자가 상단 제목을
   // 직접 입력했어도 "예시 조건 검토" 배지는 그대로 남긴다(단일 판정원: lib/report/dataStatus).
   const titleInfo = buildReportTitle({
@@ -463,7 +462,7 @@ export async function createOnePagerDocument({
               <Text style={s.officeSub}>
                 {[reporter.officeAddress, reporter.regNo ? `등록번호 ${reporter.regNo}` : ""]
                   .filter(Boolean)
-                  .join("  ·  ") || "설정에서 사무소 정보를 입력하면 이 줄에 표시됩니다."}
+                  .join("  ·  ") || [brand.companyName, brand.brandTagline].filter(Boolean).join("  ·  ")}
               </Text>
             </View>
             <View style={{ alignItems: "flex-end" }}>
@@ -473,7 +472,6 @@ export async function createOnePagerDocument({
                 {reporter.phone ? <Text style={s.personContact}>{reporter.phone}</Text> : null}
               </View>
               {reporter.email ? <Text style={s.personSub}>{reporter.email}</Text> : null}
-              {!hasReporter ? <Text style={s.personSub}>작성자 정보 미입력 — 한장 보고서 창에서 입력</Text> : null}
             </View>
           </View>
           <Text style={s.disclaimer}>

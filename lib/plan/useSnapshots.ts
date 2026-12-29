@@ -8,7 +8,7 @@ import { useSimulatorStore } from "@/store/simulator";
 import { useLandInfoStore } from "@/store/landinfo";
 import { usePlan } from "@/lib/plan/usePlan";
 import { computeCostSnapshot, computeProfitSnapshot } from "@/lib/plan/finance";
-import { scaleConstraintsFrom } from "@/lib/plan/scaleConstraints";
+import { scaleConstraintsFrom, unresolvedNotes } from "@/lib/plan/scaleConstraints";
 
 export function useCostSnapshot() {
   const plan = usePlan();
@@ -26,7 +26,7 @@ export function useProfitSnapshot() {
   return useMemo(() => {
     const landForThis = land && land.address === address ? land : null;
     const cons = scaleConstraintsFrom(landForThis?.useAttrs);
-    const unresolved = cons.fetched ? cons.items.map((c) => c.label) : ["토지이용계획 미조회"];
+    const unresolved = unresolvedNotes(cons);
     return {
       costSnap,
       snap: computeProfitSnapshot({ plan, cost: costSnap, profit, usage, unresolvedRegulations: unresolved }),
