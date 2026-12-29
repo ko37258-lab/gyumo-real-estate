@@ -1192,9 +1192,9 @@ export function LandLookup({
                     국토계획법 지역·지구 ({bld!.useAttrs!.length}건)
                   </div>
                   <div className="flex flex-wrap gap-1">
-                    {bld!.useAttrs!.slice(0, 12).map((u) => (
+                    {bld!.useAttrs!.slice(0, 12).map((u, i) => (
                       <span
-                        key={u}
+                        key={`${u}-${i}`}
                         className="inline-block px-1.5 py-0.5 rounded-full text-[9.5px] border"
                         style={{
                           borderColor: "var(--info)",
@@ -1261,7 +1261,7 @@ export function LandLookup({
                 {result.permits.length > 3 ? ` / 총 ${result.permits.length}건` : ""})
               </div>
               <div className="space-y-1">
-                {result.permits.slice(0, 3).map((p) => {
+                {result.permits.slice(0, 3).map((p, i) => {
                   const status = p.useAprDay
                     ? { label: "사용승인", cls: "bg-emerald-100 text-emerald-700" }
                     : p.realStcnsDay
@@ -1269,7 +1269,7 @@ export function LandLookup({
                       : { label: "허가", cls: "bg-amber-100 text-amber-700" };
                   return (
                     <div
-                      key={p.pk}
+                      key={`${p.pk}-${i}`}
                       className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-secondary/50"
                     >
                       <span className="min-w-0 truncate">

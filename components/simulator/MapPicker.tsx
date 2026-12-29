@@ -33,10 +33,21 @@ function FlyToParcel() {
   const parcelShape = useSimulatorStore((s) => s.parcelShape);
   const map = useMap();
   useEffect(() => {
-    if (parcelShape) {
-      map.flyTo([parcelShape.centerLat, parcelShape.centerLon], 18, { duration: 0.8 });
-    }
+    if (!parcelShape) return;
+    const at: [number, number] = [parcelShape.centerLat, parcelShape.centerLon];
+    // 다른 탭에 가려져 크기가 0일 때 flyTo 를 부르면 좌표가 NaN 이 된다
+    if (map.getSize().x === 0) map.setView(at, 18, { animate: false });
+    else map.flyTo(at, 18, { duration: 0.8 });
   }, [parcelShape, map]);
+  // 가려졌다 돌아오거나 폭이 바뀌면 다시 맞춘다
+  useEffect(() => {
+    const box = map.getContainer();
+    const ro = new ResizeObserver(() => {
+      if (box.clientWidth > 0) map.invalidateSize({ animate: false });
+    });
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [map]);
   return null;
 }
 

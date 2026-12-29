@@ -102,7 +102,8 @@ export default function SimulatorPage() {
           </TabsList>
 
           {/* ① 토지가치분석 — 지도 클릭/지번 입력 → 추정가·실거래·건축물대장 (플렉시티식) */}
-          <TabsContent value="land">
+          {/* keepMounted — 보고서 만들기·탭 이동 뒤에도 조회 결과 카드와 지도가 그대로 남는다(지우지 않고 숨김) */}
+          <TabsContent value="land" keepMounted>
             <div className="space-y-3.5">
               <LandLookup defaultShowMap />
               <DevParcelMock />

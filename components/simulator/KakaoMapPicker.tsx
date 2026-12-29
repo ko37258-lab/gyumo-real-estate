@@ -44,6 +44,25 @@ export default function KakaoMapPicker(props: MapPickerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 최초 1회 생성
   }, []);
 
+  // 다른 탭에 가려졌다 돌아오거나 폭이 바뀌면 다시 맞춘다 — 안 하면 타일이 잘리고 중심이 어긋난다
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    let seen = `${box.clientWidth}x${box.clientHeight}`;
+    const ro = new ResizeObserver(() => {
+      const map = mapRef.current;
+      const now = `${box.clientWidth}x${box.clientHeight}`;
+      if (!map || now === seen) return;
+      seen = now;
+      if (box.clientWidth === 0) return;
+      const center = map.getCenter();
+      map.relayout();
+      map.setCenter(center);
+    });
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
+
   // 위성 / 지적편집도
   useEffect(() => {
     const kakao = (window as any).kakao;
