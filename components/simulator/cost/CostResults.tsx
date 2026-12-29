@@ -162,9 +162,9 @@ export function CostResults() {
         </div>
         <Tabs defaultValue="farm">
           <TabsList>
-            <TabsTrigger value="farm">농지보전부담금</TabsTrigger>
-            <TabsTrigger value="forest">산림청 기준</TabsTrigger>
-            <TabsTrigger value="dev">개발부담금 법령</TabsTrigger>
+            <TabsTrigger value="farm" className="px-1 text-xs sm:px-1.5 sm:text-sm">농지보전부담금</TabsTrigger>
+            <TabsTrigger value="forest" className="px-1 text-xs sm:px-1.5 sm:text-sm">산림청 기준</TabsTrigger>
+            <TabsTrigger value="dev" className="px-1 text-xs sm:px-1.5 sm:text-sm">개발부담금 법령</TabsTrigger>
           </TabsList>
 
           <TabsContent value="farm" className="pt-3">
