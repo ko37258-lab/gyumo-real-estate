@@ -682,7 +682,8 @@ function FloorStackDiagram({
         </SvgText>,
         <Rect key={`bb${i}`} x={LABEL_W} y={y} width={w} height={BAR_H} fill="#9CA3AF" />,
         <SvgText key={`bt${i}`} x={LABEL_W + w + 4} y={y + BAR_H - 3} style={{ fontSize: 8, fontFamily: "Pretendard" }} fill={COLORS.DARK}>
-          {`${fmtNum(r.areaSqm, 1)}㎡ · ${r.note}`}
+          {/* 설명 전체는 아래 표에 있다 — 여기 다 쓰면 그림 밖으로 잘린다 */}
+          {`${fmtNum(r.areaSqm, 1)}㎡ · ${r.note.split(" — ")[0]}`}
         </SvgText>,
       );
       y += BAR_H + GAP;

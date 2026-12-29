@@ -308,7 +308,7 @@ export default function ScaleVisualizer3D() {
               onTime={setT}
               onEnd={onEnd}
             />
-            <CaptureRegistrar clock={clock} />
+            <CaptureRegistrar clock={clock} total={total} />
           </Suspense>
         </Canvas>
         {/* 지금 짓는 층 */}
@@ -800,7 +800,7 @@ const CAPTURE_DIRS: Record<"iso" | "south" | "north", [number, number, number]> 
   north: [-0.18, 0.42, -1], // 북쪽에서 — 일조사선 후퇴 계단이 보이는 면
 };
 
-function CaptureRegistrar({ clock }: { clock: BuildClock }) {
+function CaptureRegistrar({ clock, total }: { clock: BuildClock; total: number }) {
   const { gl, camera, scene, advance, get } = useThree();
   useEffect(() => {
     const fn = (view: "iso" | "south" | "north" | "now" = "iso") => {
@@ -883,8 +883,9 @@ function CaptureRegistrar({ clock }: { clock: BuildClock }) {
 
       const prevPos = camera.position.clone();
       // 짓는 중에 캡처해도 보고서에는 완성된 건물이 실린다
-      const prev = { t: clock.t, playing: clock.playing, open: clock.open };
-      clock.set({ t: clock.total, playing: false, open: false });
+      // 3D를 아직 보지 않았으면 clock.total 이 초기값이라 지붕만 찍힌다 — 실제 단계 수를 넣는다
+      const prev = { t: clock.t, total: clock.total, playing: clock.playing, open: clock.open };
+      clock.set({ t: total, total, playing: false, open: false });
       const target = new THREE.Vector3(0, hM * 0.45, 0);
       const dir = new THREE.Vector3(...CAPTURE_DIRS[view]).normalize();
       camera.position.copy(target.clone().add(dir.multiplyScalar(dist)));
@@ -944,7 +945,7 @@ function CaptureRegistrar({ clock }: { clock: BuildClock }) {
     return () => {
       useSimulatorStore.getState().setCapture3D(null);
     };
-  }, [gl, camera, scene, advance, get, clock]);
+  }, [gl, camera, scene, advance, get, clock, total]);
   return null;
 }
 
