@@ -4,29 +4,27 @@
 //
 // 값은 전부 buildOnePagerFields(ReportInputs) 에서 온다 = 화면·기존 PDF와 같은 계산원.
 // 하단 띠에 작성자 인적사항(ReporterProfile)을 넣고, 확인 전 전제를 같은 장에 남긴다.
+//
+// 세 열은 각각 덩어리(FillBlock) 목록이고, 높이를 재서 바닥까지 꽉 채운다(lib/pdf/pageFill).
+// 줄 수가 달라질 수 있는 칸(확인 전 전제·층별·판정 이유)은 "많이 싣는 안"부터 재 보고
+// 한 장에 들어가는 첫 안을 쓴다 — 자료가 적으면 더 보여 주고, 많으면 줄인다.
 
-import {
-  Document,
-  Image as PdfImage,
-  Page,
-  StyleSheet,
-  Text,
-  View,
-} from "@react-pdf/renderer";
+import { Document, Image as PdfImage, Page, StyleSheet, Text, View, type DocumentProps } from "@react-pdf/renderer";
+import type { ReactElement, ReactNode } from "react";
 import { ensurePdfFonts } from "@/lib/pdf/fonts";
 import { COLORS } from "@/lib/pdf/tokens";
+import { FilledPage, planFill, type FillBlock, type FillGroup } from "@/lib/pdf/pageFill";
 import type { ReportInputs } from "@/lib/ai/types";
 import type { BrandConfig } from "@/lib/branding/types";
 import { DEFAULT_BRAND } from "@/lib/branding/defaults";
-import {
-  buildOnePagerFields,
-  type OnePagerFields,
-  type OnePagerRow,
-} from "@/lib/report/onePager";
+import { buildOnePagerFields, type OnePagerFields, type OnePagerRow } from "@/lib/report/onePager";
 import { EMPTY_REPORTER, hasReporterInfo, type ReporterProfile } from "@/lib/report/reporter";
 import { buildReportTitle } from "@/lib/report/dataStatus";
 
 ensurePdfFonts();
+
+const PAGE = { w: 841.89, h: 595.28, side: 22, top: 18, bottom: 78 };
+const COL_GAP = 8;
 
 const VERDICT_STYLE: Record<string, { bg: string; fg: string; label: string }> = {
   hold: { bg: "#F1EFEA", fg: "#6B6357", label: "판정 보류" },
@@ -40,10 +38,11 @@ const s = StyleSheet.create({
     fontFamily: "Pretendard",
     color: COLORS.DARK,
     backgroundColor: COLORS.WHITE,
-    paddingTop: 18,
+    paddingTop: PAGE.top,
     // 하단 인적사항 띠(absolute)가 차지하는 높이만큼 비워 둔다 — 본문이 띠 밑으로 깔리면 안 됨
-    paddingBottom: 78,
-    paddingHorizontal: 22,
+    paddingBottom: PAGE.bottom,
+    minHeight: PAGE.h,
+    paddingHorizontal: PAGE.side,
   },
 
   /* 머리말 */
@@ -80,19 +79,15 @@ const s = StyleSheet.create({
   kpiValue: { fontSize: 13.5, fontWeight: 700, marginTop: 2 },
   kpiSub: { fontSize: 6.8, color: COLORS.GRAY, marginTop: 2, lineHeight: 1.3 },
 
-  /* 본문 3열 */
-  cols: { flexDirection: "row", gap: 8, marginTop: 8, flexGrow: 1 },
-  col: { flexDirection: "column" },
-  cardWrap: { flexDirection: "column" },
+  /* 본문 카드 */
   card: {
     borderWidth: 0.8,
+    borderTopWidth: 0,
     borderColor: COLORS.LIGHT_GRAY,
-    borderRadius: 3,
+    borderBottomLeftRadius: 3,
+    borderBottomRightRadius: 3,
     paddingHorizontal: 8,
-    paddingTop: 4,
-    paddingBottom: 5,
-    marginBottom: 6,
-    flexDirection: "column",
+    paddingVertical: 4,
   },
   cardHead: {
     fontSize: 8.5,
@@ -109,20 +104,7 @@ const s = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    flexGrow: 1,
-    paddingVertical: 2.6,
     borderBottomWidth: 0.5,
-    borderBottomColor: "#EFEDE9",
-    gap: 6,
-  },
-  // 층별 개요처럼 행 수가 많을 수 있는 표에 쓰는 압축 행 — 위아래 여백만 줄인다(글자 크기는 그대로).
-  rowCompact: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    flexGrow: 1,
-    paddingVertical: 1,
-    borderBottomWidth: 0.4,
     borderBottomColor: "#EFEDE9",
     gap: 6,
   },
@@ -133,37 +115,14 @@ const s = StyleSheet.create({
   rowNote: { fontSize: 6.6, color: "#8C867C", textAlign: "right", marginTop: 1.2, lineHeight: 1.25 },
 
   /* 판정 */
-  verdict: { marginTop: 2, paddingVertical: 4, paddingHorizontal: 7, borderRadius: 3 },
+  verdict: { marginTop: 3, paddingHorizontal: 7, borderRadius: 3 },
   verdictTitle: { fontSize: 8.6, fontWeight: 700 },
   verdictReason: { fontSize: 6.9, marginTop: 2, lineHeight: 1.35 },
 
-  /* 이미지 — 칸을 남는 높이만큼 늘리지 않는다(이미지 위아래 빈 공간이 커지는 원인이었음).
-     칸 높이는 이미지 자체 높이(+캡션)만큼만 차지하고, 같은 열 아래의 사업비·사업성 카드가
-     나머지 공간을 가져간다. */
-  imgBox: {
-    borderWidth: 0.8,
-    borderColor: COLORS.LIGHT_GRAY,
-    borderRadius: 3,
-    padding: 4,
-    marginBottom: 5,
-    flexDirection: "column",
-    justifyContent: "center",
-  },
-  img: { width: "100%", objectFit: "contain" },
+  /* 이미지 */
   imgCap: { fontSize: 6.8, color: COLORS.GRAY, marginTop: 3, textAlign: "center" },
 
   /* 전제 */
-  cautionBox: {
-    marginTop: 1,
-    flexDirection: "column",
-    justifyContent: "center",
-    backgroundColor: "#FAF8F4",
-    borderWidth: 0.6,
-    borderColor: "#EDE9E1",
-    borderRadius: 3,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-  },
   cautionHead: { fontSize: 7.5, fontWeight: 700, color: "#8A5A12", marginBottom: 2 },
   cautionItem: { fontSize: 6.9, color: COLORS.GRAY, lineHeight: 1.4 },
 
@@ -191,64 +150,195 @@ const s = StyleSheet.create({
   disclaimer: { fontSize: 6.2, color: "#9A948B", marginTop: 4, lineHeight: 1.35 },
 });
 
-function Rows({
+/** 카드 — 늘어난 높이(x)는 모든 줄이 똑같이 나눠 갖는다 */
+function RowsCard({
+  title,
   rows,
-  max,
-  compact,
+  x,
   narrowLabel,
+  omitted = 0,
+  children,
 }: {
+  title: string;
   rows: OnePagerRow[];
-  max: number;
-  /** 행이 많을 수 있는 표(예: 층별 개요)용 — 위아래 여백만 줄인다 */
-  compact?: boolean;
+  x: number;
   /** 라벨이 짧은 표(예: "1F~13F")용 — 라벨 칸 폭을 줄여 값·비고에 더 넓은 공간을 준다 */
   narrowLabel?: boolean;
+  omitted?: number;
+  children?: ReactNode;
 }) {
-  const rowStyle = compact ? s.rowCompact : s.row;
-  const labelStyle = narrowLabel ? s.rowLabelNarrow : s.rowLabel;
+  const pad = 2 + x / (2 * Math.max(1, rows.length));
   return (
     <>
-      {rows.slice(0, max).map((r, i) => (
-        <View
-          key={`${r.label}-${i}`}
-          style={[rowStyle, i === Math.min(rows.length, max) - 1 ? { borderBottomWidth: 0 } : {}]}
-          wrap={false}
-        >
-          <Text style={labelStyle}>{r.label}</Text>
-          <View style={s.rowValueBox}>
-            <Text style={s.rowValue}>{r.value}</Text>
-            {r.note ? <Text style={s.rowNote}>{r.note}</Text> : null}
+      <Text style={s.cardHead}>{title}</Text>
+      <View style={s.card}>
+        {rows.map((r, i) => (
+          <View
+            key={`${r.label}-${i}`}
+            style={[s.row, { paddingVertical: pad }, i === rows.length - 1 ? { borderBottomWidth: 0 } : {}]}
+          >
+            <Text style={narrowLabel ? s.rowLabelNarrow : s.rowLabel}>{r.label}</Text>
+            <View style={s.rowValueBox}>
+              <Text style={s.rowValue}>{r.value}</Text>
+              {r.note ? <Text style={s.rowNote}>{r.note}</Text> : null}
+            </View>
           </View>
-        </View>
-      ))}
+        ))}
+        {omitted > 0 ? (
+          <Text style={{ fontSize: 6.4, color: COLORS.GRAY, marginTop: 1 }}>
+            외 {omitted}개 구간 — 상세 보고서 참조
+          </Text>
+        ) : null}
+        {children}
+      </View>
     </>
   );
 }
 
-/** grow: 남는 세로 공간을 이 카드가 얼마나 가져갈지(0이면 내용 높이 그대로) */
-function Card({
-  title,
-  grow = 0,
-  children,
-}: {
-  title: string;
-  grow?: number;
-  children: React.ReactNode;
-}) {
-  return (
-    <View style={[s.cardWrap, grow ? { flexGrow: grow } : {}]} wrap={false}>
-      <Text style={s.cardHead}>{title}</Text>
-      <View
-        style={[
-          s.card,
-          { borderTopWidth: 0, borderTopLeftRadius: 0, borderTopRightRadius: 0 },
-          grow ? { flexGrow: 1 } : {},
-        ]}
-      >
-        {children}
+const rowsCard = (key: string, title: string, rows: OnePagerRow[], narrowLabel = false, omitted = 0): FillBlock => ({
+  key,
+  gap: 6,
+  stretch: rows.length * 10,
+  render: (x) => <RowsCard title={title} rows={rows} x={x} narrowLabel={narrowLabel} omitted={omitted} />,
+});
+
+/** 왼쪽 열 — 토지 개요 · 검토 의견 · 확인 전 전제 */
+function landColumn(f: OnePagerFields, comment: string, cautionCount: number): FillBlock[] {
+  const out: FillBlock[] = [rowsCard("land", "토지 개요", f.landRows)];
+  if (comment) {
+    out.push({
+      key: "comment",
+      gap: 6,
+      stretch: 10,
+      render: (x) => (
+        <>
+          <Text style={s.cardHead}>검토 의견</Text>
+          <View style={[s.card, { paddingVertical: 5 + x / 2 }]}>
+            <Text style={{ fontSize: 7.8, lineHeight: 1.5, color: COLORS.DARK }}>{comment}</Text>
+          </View>
+        </>
+      ),
+    });
+  }
+  const shown = f.cautions.slice(0, cautionCount);
+  const rest = f.cautions.length - shown.length;
+  if (shown.length > 0) {
+    out.push({
+      key: "cautions",
+      gap: 6,
+      stretch: shown.length * 4,
+      render: (x) => (
+        <View
+          style={{
+            backgroundColor: "#FAF8F4",
+            borderWidth: 0.6,
+            borderColor: "#EDE9E1",
+            borderRadius: 3,
+            paddingHorizontal: 8,
+            paddingVertical: 4,
+          }}
+        >
+          <Text style={s.cautionHead}>확인 전 전제 — 바뀌면 규모·사업성이 달라집니다</Text>
+          {shown.map((c, i) => (
+            <Text key={i} style={[s.cautionItem, { marginBottom: x / shown.length }]}>
+              · {c}
+            </Text>
+          ))}
+          {rest > 0 ? <Text style={s.cautionItem}>· 외 {rest}건 — 상세 보고서 참조</Text> : null}
+        </View>
+      ),
+    });
+  }
+  return out;
+}
+
+/** 가운데 열 — 건축 가능 규모 · 층별 개요 */
+function scaleColumn(f: OnePagerFields, floorCount: number): FillBlock[] {
+  const out = [rowsCard("scale", "건축 가능 규모 (입력 조건 기준 추정)", f.scaleRows)];
+  if (f.floorRows.length > 0)
+    out.push(
+      rowsCard("floors", "층별 개요 (요약)", f.floorRows.slice(0, floorCount), true, f.floorRows.length - floorCount),
+    );
+  return out;
+}
+
+interface Shot {
+  src: string;
+  cap: string;
+}
+
+/** 오른쪽 열 — 그림 · 사업비·사업성 */
+function visualColumn(f: OnePagerFields, input: ReportInputs, reasonCount: number): FillBlock[] {
+  const map: Shot | null = input.locationMap ? { src: input.locationMap, cap: "위치도 (위성)" } : null;
+  const mass: Shot | null = input.visualization3D
+    ? { src: input.visualization3D, cap: "배치 매스 (입력 조건 기준 추정 형상)" }
+    : null;
+  const photo: Shot | null = input.realPhoto
+    ? { src: input.realPhoto, cap: "실사 예상 이미지 (AI 그림, 실제와 다를 수 있음)" }
+    : null;
+  const pair = [map, mass].filter((v): v is Shot => v !== null);
+  const hasCost = f.costRows.length > 0;
+  // 사업비 칸이 있으면 위치도·3D 를 나란히, 없으면 위아래로 크게
+  const shotRows: Shot[][] = [
+    ...(photo ? [[photo]] : []),
+    ...(hasCost || photo ? (pair.length ? [pair] : []) : pair.map((p) => [p])),
+  ];
+  const out: FillBlock[] = shotRows.map((shots, k) => ({
+    key: `shots-${k}`,
+    gap: 6,
+    stretch: 70,
+    render: (x) => (
+      <View style={{ flexDirection: "row", gap: 5 }}>
+        {shots.map((im) => (
+          <View key={im.cap} style={{ flex: 1 }}>
+            <PdfImage src={im.src} style={{ width: "100%", height: 74 + x, objectFit: "cover", borderRadius: 3 }} />
+            <Text style={s.imgCap}>{im.cap}</Text>
+          </View>
+        ))}
       </View>
-    </View>
-  );
+    ),
+  }));
+  if (hasCost) {
+    const v = f.verdict ? VERDICT_STYLE[f.verdict.kind] : null;
+    out.push({
+      key: "cost",
+      gap: 6,
+      stretch: f.costRows.length * 10,
+      render: (x) => (
+        <RowsCard title="사업비 · 사업성" rows={f.costRows} x={x}>
+          {v && f.verdict ? (
+            <View style={[s.verdict, { backgroundColor: v.bg, paddingVertical: 5 }]}>
+              {/* 배지(판정 종류)와 제목을 한 번씩만 — "판정 보류 — 사업성 판정 보류…" 처럼
+                  같은 말이 중복 출력되던 문제를 막기 위해 제목 문구에 배지 라벨을 섞지 않는다. */}
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+                <Text
+                  style={{
+                    fontSize: 6.8,
+                    fontWeight: 700,
+                    color: COLORS.WHITE,
+                    backgroundColor: v.fg,
+                    paddingHorizontal: 5,
+                    paddingVertical: 1.5,
+                    borderRadius: 2,
+                  }}
+                >
+                  {v.label}
+                </Text>
+                <Text style={[s.verdictTitle, { color: v.fg, flex: 1 }]}>{f.verdict.title}</Text>
+              </View>
+              {f.verdict.reasons.slice(0, reasonCount).map((r) => (
+                <Text key={r} style={[s.verdictReason, { color: v.fg }]}>
+                  {reasonCount > 1 ? "· " : ""}
+                  {r}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+        </RowsCard>
+      ),
+    });
+  }
+  return out;
 }
 
 export interface OnePagerProps {
@@ -261,24 +351,19 @@ export interface OnePagerProps {
   comment?: string;
 }
 
-export function OnePagerDocument({
+/** n, n-1, … , min */
+const countdown = (n: number, min: number) =>
+  Array.from({ length: Math.max(1, n - min + 1) }, (_, i) => Math.max(n - i, Math.min(n, min)));
+
+/** 한장 보고서 문서를 만든다 — 높이를 먼저 재야 하므로 비동기. */
+export async function createOnePagerDocument({
   input,
   brand = DEFAULT_BRAND,
   reporter = EMPTY_REPORTER,
   headline,
   comment,
-}: OnePagerProps) {
+}: OnePagerProps): Promise<ReactElement<DocumentProps>> {
   const f: OnePagerFields = buildOnePagerFields(input);
-  const images: Array<{ src: string; cap: string; side?: string }> = [];
-  if (input.locationMap) images.push({ src: input.locationMap, cap: "위치도 (위성)" });
-  if (input.visualization3D)
-    images.push({ src: input.visualization3D, cap: input.realPhoto ? "배치 매스 (추정 형상) · 실사 예상 이미지 (AI 그림, 실제와 다를 수 있음)" : "배치 매스 (입력 조건 기준 추정 형상)", side: input.realPhoto });
-  else if (input.realPhoto) images.push({ src: input.realPhoto, cap: "실사 예상 이미지 (AI 그림, 실제와 다를 수 있음)" });
-  // 사업비 칸까지 있으면 사진을 조금 낮춰 한 장을 지킨다
-  const imgH = images.length > 1 ? (f.costRows.length > 0 ? 70 : 86) : 116;
-  const v = f.verdict ? VERDICT_STYLE[f.verdict.kind] : null;
-  const cautionShown = f.cautions.slice(0, 4);
-  const cautionRest = f.cautions.length - cautionShown.length;
   const hasReporter = hasReporterInfo(reporter);
   // 제목 — 조회 전(예시값·미조회 입력)이면 주소를 제목으로 쓰지 않고, 사용자가 상단 제목을
   // 직접 입력했어도 "예시 조건 검토" 배지는 그대로 남긴다(단일 판정원: lib/report/dataStatus).
@@ -287,26 +372,20 @@ export function OnePagerDocument({
     address: input.address ?? "",
     userHeadline: headline,
   });
-
-  return (
-    <Document
-      title={`${titleInfo.title} 규모검토 요약`}
-      author={reporter.name || brand.authorName}
-      creator="MR.K 건축가능 규모검토"
-    >
-      <Page size="A4" orientation="landscape" style={s.page}>
+  const headBlock: FillBlock = {
+    key: "head",
+    render: () => (
+      <>
         {/* 머리말 */}
         <View style={s.head}>
           <View style={{ flex: 1, paddingRight: 12 }}>
             {!titleInfo.isVerified && titleInfo.badgeLabel ? (
               <View style={s.unverifiedBadge}>
-                <Text style={s.unverifiedBadgeText}>⚠ {titleInfo.badgeLabel}</Text>
+                <Text style={s.unverifiedBadgeText}>※ {titleInfo.badgeLabel}</Text>
               </View>
             ) : null}
             <Text style={s.title}>{titleInfo.title}</Text>
-            {titleInfo.addressNote ? (
-              <Text style={s.addressNote}>{titleInfo.addressNote}</Text>
-            ) : null}
+            {titleInfo.addressNote ? <Text style={s.addressNote}>{titleInfo.addressNote}</Text> : null}
             <Text style={s.subtitle}>{f.subtitle}</Text>
           </View>
           <View style={s.brandBox}>
@@ -329,115 +408,47 @@ export function OnePagerDocument({
             </View>
           ))}
         </View>
+      </>
+    ),
+  };
 
-        {/* 3열 — 각 열에 "고정 내용 카드"는 grow 없이(자기 내용만큼만), 그 아래 "남는 공간을
-            받는 요소" 하나만 grow=1을 준다. 두 요소가 같은 열에서 grow를 나눠 가지면(예: 토지
-            개요 grow=3 + 확인 전 전제 grow=1) 내용이 적은 카드가 여백을 거의 다 먹어버려서
-            빈 공간이 커지고, 다른 열이 길어지면 그 카드까지 같이 2쪽으로 밀려난다 — 이번에
-            고친 버그. */}
-        <View style={s.cols}>
-          <View style={[s.col, { flex: 1 }]}>
-            <Card title="토지 개요">
-              <Rows rows={f.landRows} max={8} />
-            </Card>
-            {comment?.trim() ? (
-              <Card title="검토 의견">
-                <Text style={{ fontSize: 7.8, lineHeight: 1.5, color: COLORS.DARK }}>
-                  {comment.trim()}
-                </Text>
-              </Card>
-            ) : null}
-            {/* 확인 전 전제 — 좌측 열 안에 둔다(전폭 블록으로 두면 1장을 넘김). 이 열에서
-                유일하게 남는 세로 공간을 받는 요소. */}
-            {cautionShown.length > 0 ? (
-              <View style={[s.cautionBox, { flexGrow: 1 }]} wrap={false}>
-                <Text style={s.cautionHead}>확인 전 전제 — 바뀌면 규모·사업성이 달라집니다</Text>
-                {cautionShown.map((c, i) => (
-                  <Text key={i} style={s.cautionItem}>
-                    · {c}
-                  </Text>
-                ))}
-                {cautionRest > 0 ? (
-                  <Text style={s.cautionItem}>· 외 {cautionRest}건 — 상세 보고서 참조</Text>
-                ) : null}
-              </View>
-            ) : null}
-          </View>
+  // 열마다 "많이 싣는 안"부터 차례로 — 자연 높이가 들어가는 첫 안을 고른다
+  const candidates: FillBlock[][][] = [
+    countdown(Math.min(f.cautions.length, 14), 1).map((n) => landColumn(f, comment?.trim() ?? "", n)),
+    countdown(Math.min(f.floorRows.length, 14), 3).map((n) => scaleColumn(f, n)),
+    countdown(Math.min(f.verdict?.reasons.length ?? 0, 6), 1).map((n) => visualColumn(f, input, n)),
+  ].filter((c) => c[0].length > 0);
+  const inner = PAGE.w - PAGE.side * 2;
+  const colW = (inner - COL_GAP * (candidates.length - 1)) / candidates.length;
+  const colH = (natural: number[]) => PAGE.h - PAGE.top - PAGE.bottom - natural[0] - COL_GAP - 1;
+  const groups: FillGroup[] = [
+    { blocks: [headBlock], width: inner, height: 0, single: true },
+    ...candidates.flatMap((c) =>
+      c.map((blocks) => ({ blocks, width: colW, height: colH, single: true, maxRatio: Infinity })),
+    ),
+  ];
+  const plans = await planFill(groups);
+  let at = 1;
+  const columns = candidates.map((c) => {
+    const mine = c.map((blocks, i) => ({ blocks, plan: plans[at + i] }));
+    at += c.length;
+    return mine.find((m) => m.plan.slack >= 0) ?? mine[mine.length - 1];
+  });
 
-          <View style={[s.col, { flex: 1.08 }]}>
-            <Card title="건축 가능 규모 (입력 조건 기준 추정)">
-              <Rows rows={f.scaleRows} max={8} />
-            </Card>
-            {/* 층별 개요 — 이 열에서 남는 공간을 받는 요소. 행이 많아질 수 있어 압축 행(rowCompact)
-                + 짧은 라벨 칸(narrowLabel)을 쓴다. */}
-            {f.floorRows.length > 0 ? (
-              <Card title="층별 개요 (요약)" grow={1}>
-                <Rows rows={f.floorRows} max={6} compact narrowLabel />
-                {f.floorRowsOmitted > 0 ? (
-                  <Text style={{ fontSize: 6.4, color: COLORS.GRAY, marginTop: 1 }}>
-                    외 {f.floorRowsOmitted}개 구간 — 상세 보고서 참조
-                  </Text>
-                ) : null}
-              </Card>
-            ) : null}
-          </View>
-
-          {images.length > 0 || f.costRows.length > 0 ? (
-            <View style={[s.col, { flex: 1.02 }]}>
-              {images.map((im) => (
-                <View key={im.cap} style={s.imgBox} wrap={false}>
-                  {/* 실사 사진은 3D 옆에 나란히 — 높이가 그대로라 한 장을 넘지 않는다 */}
-                  {im.side ? (
-                    <View style={{ flexDirection: "row", gap: 4 }}>
-                      {[im.src, im.side].map((src, i) => (
-                        <View key={i} style={{ flex: 1 }}>
-                          <PdfImage src={src} style={[s.img, { height: imgH }]} />
-                        </View>
-                      ))}
-                    </View>
-                  ) : (
-                    <PdfImage
-                      src={im.src}
-                      style={[s.img, { height: imgH }]}
-                    />
-                  )}
-                  <Text style={s.imgCap}>{im.cap}</Text>
-                </View>
-              ))}
-              {/* 사업비·사업성 — 위에 이미지가 있으면 그 아래에, 없으면 이 열 전체를 쓴다.
-                  이 열에서 남는 공간을 받는 요소라, 예전처럼 이미지 칸 위아래가 비지 않는다. */}
-              {f.costRows.length > 0 ? (
-                <Card title="사업비 · 사업성" grow={1}>
-                  <Rows rows={f.costRows} max={4} />
-                  {v && f.verdict ? (
-                    <View style={[s.verdict, { backgroundColor: v.bg }]}>
-                      {/* 배지(판정 종류)와 제목을 한 번씩만 — "판정 보류 — 사업성 판정 보류…" 처럼
-                          같은 말이 중복 출력되던 문제를 막기 위해 제목 문구에 배지 라벨을 섞지 않는다. */}
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-                        <Text
-                          style={{
-                            fontSize: 6.8,
-                            fontWeight: 700,
-                            color: COLORS.WHITE,
-                            backgroundColor: v.fg,
-                            paddingHorizontal: 5,
-                            paddingVertical: 1.5,
-                            borderRadius: 2,
-                          }}
-                        >
-                          {v.label}
-                        </Text>
-                        <Text style={[s.verdictTitle, { color: v.fg }]}>{f.verdict.title}</Text>
-                      </View>
-                      {f.verdict.reason ? (
-                        <Text style={[s.verdictReason, { color: v.fg }]}>{f.verdict.reason}</Text>
-                      ) : null}
-                    </View>
-                  ) : null}
-                </Card>
-              ) : null}
+  return (
+    <Document
+      title={`${titleInfo.title} 규모검토 요약`}
+      author={reporter.name || brand.authorName}
+      creator="MR.K 건축가능 규모검토"
+    >
+      <Page size="A4" orientation="landscape" style={s.page} wrap={false}>
+        {headBlock.render(0)}
+        <View style={{ flexDirection: "row", gap: COL_GAP, marginTop: COL_GAP }}>
+          {columns.map((c, i) => (
+            <View key={i} style={{ width: colW }}>
+              <FilledPage blocks={c.blocks} page={c.plan.pages[0]} />
             </View>
-          ) : null}
+          ))}
         </View>
 
         {/* 꼬리말 — 작성자 인적사항 */}
@@ -462,14 +473,12 @@ export function OnePagerDocument({
                 {reporter.phone ? <Text style={s.personContact}>{reporter.phone}</Text> : null}
               </View>
               {reporter.email ? <Text style={s.personSub}>{reporter.email}</Text> : null}
-              {!hasReporter ? (
-                <Text style={s.personSub}>작성자 정보 미입력 — 한장 보고서 창에서 입력</Text>
-              ) : null}
+              {!hasReporter ? <Text style={s.personSub}>작성자 정보 미입력 — 한장 보고서 창에서 입력</Text> : null}
             </View>
           </View>
           <Text style={s.disclaimer}>
-            본 요약은 입력 조건에 따른 추정치이며 인허가 가능 규모를 보장하지 않습니다. 지구단위계획·건축선·조례
-            등 개별 규제와 현황 측량 결과에 따라 달라질 수 있어, 실제 사업 판단 전 건축사 검토가 필요합니다.
+            본 요약은 입력 조건에 따른 추정치이며 인허가 가능 규모를 보장하지 않습니다. 지구단위계획·건축선·조례 등 개별
+            규제와 현황 측량 결과에 따라 달라질 수 있어, 실제 사업 판단 전 건축사 검토가 필요합니다.
           </Text>
         </View>
       </Page>

@@ -1,17 +1,14 @@
-// 한장 보고서가 실제로 "1장"에 들어가는지 Node에서 PDF를 직접 만들어 페이지 수를 센다.
-// (기존 작업 로그의 검증 방식과 동일 — "Node 렌더로 페이지 수 확인")
-//
-// ⚠️ @react-pdf/renderer는 렌더 시점에 Pretendard 폰트를 CDN(jsdelivr)에서 내려받는다
-// (lib/pdf/fonts.ts ensurePdfFonts — Font.register의 src가 jsdelivr URL). 이 저장소엔
-// 한글을 그릴 수 있는 폰트 파일이 로컬(public 등)에 없고, 이 작업 지시상 폰트 파일을
-// 새로 내려받아 추가하는 것도 금지돼 있다. 그래서 "로컬 폰트로 렌더"는 이 저장소 상태로는
-// 할 수 없다 — 대신 네트워크가 막혀 렌더가 안 되면 테스트를 "통과"가 아니라 명확히
-// "건너뜀(skip)"으로 표시한다(ctx.skip()). 네트워크가 열린 환경(다른 PC·CI)에서 돌리면
-// 실제로 렌더되어 페이지 수를 검증한다.
+// 한장 보고서 — 어떤 자료로 만들어도 정확히 1장이고, 세 열이 모두 바닥까지 찬다.
+// 로컬 폰트(outputs/fonts)로 그린다. 폰트가 없으면 통과가 아니라 "건너뜀"으로 남긴다.
 import { describe, it, expect } from "vitest";
-import React from "react";
+import path from "node:path";
+import fs from "node:fs";
 import type { ReportInputs } from "@/lib/ai/types";
 import type { FloorTableResult } from "@/lib/report/floorTable";
+import { registerLocalPretendardFonts, ensureDirSync } from "./fixtures/renderPdfLocal";
+import { checkColumns, renderWithLayout } from "./fixtures/layoutCheck";
+import { buildGrayPngDataUrl } from "./fixtures/grayPng";
+import { buildReportCases } from "./fixtures/reportCases";
 
 const floorTable: FloorTableResult = {
   rows: [
@@ -162,42 +159,40 @@ function fullInput(): ReportInputs {
   };
 }
 
-function countPdfPages(buf: Buffer): number {
-  const text = buf.toString("latin1");
-  const matches = text.match(/\/Type\s*\/Page(?!s)/g);
-  return matches ? matches.length : 0;
-}
-
-describe("한장 보고서 PDF — 1장 유지", () => {
-  it("층별표·토지·사업성 전부 채운 꽉 찬 입력도 1페이지로 나온다", async (ctx) => {
-    let renderToBuffer: typeof import("@react-pdf/renderer").renderToBuffer;
-    let OnePagerDocument: typeof import("@/components/report/OnePagerDocument").OnePagerDocument;
-    try {
-      ({ renderToBuffer } = await import("@react-pdf/renderer"));
-      ({ OnePagerDocument } = await import("@/components/report/OnePagerDocument"));
-    } catch (e) {
-      console.warn("[onePagerPdf] 모듈 로드 실패 — 건너뜀:", e);
+describe("한장 보고서 PDF — 1장, 세 열 모두 꽉 참", () => {
+  it("표본 전부", async (ctx) => {
+    const font = await registerLocalPretendardFonts();
+    if (!font.ok) {
+      console.warn(`[onePagerPdf] ${font.reason} — 건너뜀`);
       ctx.skip();
       return;
     }
-
-    const element = React.createElement(OnePagerDocument, { input: fullInput() });
-    let buf: Buffer;
-    try {
-      // 폰트(Pretendard)를 CDN에서 받아야 해서, 이 환경처럼 외부망이 막혀 있으면 fetch가
-      // 응답 없이 멈춘다. 전체 테스트를 30초씩 잡아먹지 않도록 5초만 기다려 보고 건너뛴다.
-      buf = await Promise.race([
-        renderToBuffer(element as never),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("render timeout (네트워크 차단 추정)")), 5000),
-        ),
-      ]);
-    } catch (e) {
-      console.warn("[onePagerPdf] PDF 렌더 실패/시간초과(네트워크 차단 추정) — 건너뜀:", e);
-      ctx.skip();
-      return;
+    const { createOnePagerDocument } = await import("@/components/report/OnePagerDocument");
+    const map = buildGrayPngDataUrl(320, 320);
+    const mass = buildGrayPngDataUrl(480, 360);
+    const full = fullInput();
+    const cases: Array<{ name: string; input: ReportInputs; comment?: string }> = [
+      { name: "꽉찬-그림없음", input: full },
+      { name: "꽉찬-그림둘", input: { ...full, locationMap: map, visualization3D: mass } },
+      {
+        name: "꽉찬-실사-의견",
+        input: { ...full, locationMap: map, visualization3D: mass, realPhoto: buildGrayPngDataUrl(1600, 900) },
+        comment: "역세권 업무지역으로 임차 수요가 있으나 지하 공사비 비중이 높습니다. 지구단위계획 지침을 먼저 확인한 뒤 층수와 주차 배치를 다시 검토하는 것이 좋겠습니다.",
+      },
+      { name: "그림만", input: { ...full, locationMap: map, visualization3D: mass, includeCostPage: false, profit: undefined } },
+      { name: "최소자료", input: { ...full, land: undefined, profit: undefined, includeCostPage: false, scale: { ...full.scale, floorTable: undefined } } },
+      { name: "조회전", input: { ...full, addressStatus: "example", land: undefined } },
+      ...(await buildReportCases()).map((c) => ({ name: c.name, input: c.input })),
+    ];
+    const dir = path.resolve(__dirname, "../../../tmp/report-check");
+    ensureDirSync(dir);
+    const problems: string[] = [];
+    for (const c of cases) {
+      const { buf, pages } = await renderWithLayout(await createOnePagerDocument({ input: c.input, comment: c.comment }));
+      fs.writeFileSync(path.join(dir, `one-${c.name}.pdf`), buf);
+      expect(pages.length, c.name).toBe(1);
+      problems.push(...checkColumns(pages[0], { bottom: 595.28 - 78, pageHeight: 595.28 }).map((p) => `[${c.name}] ${p}`));
     }
-    const pages = countPdfPages(buf);
-    expect(pages).toBe(1);
-  }, 8000);
+    expect(problems, problems.join("\n")).toEqual([]);
+  }, 60000);
 });

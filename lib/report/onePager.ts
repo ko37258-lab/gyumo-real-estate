@@ -37,10 +37,8 @@ export interface OnePagerFields {
   scaleRows: OnePagerRow[];
   /** 층별 개요 — 상세 보고서(FloorDetailPage)와 같은 floorTable·같은 그룹화 규칙에서 파생 */
   floorRows: OnePagerRow[];
-  /** floorRows에서 자르고 남은(표시 안 한) 구간 수 — "외 N건" 표시용 */
-  floorRowsOmitted: number;
   costRows: OnePagerRow[];
-  verdict?: { kind: "hold" | "loss" | "risk" | "ok"; title: string; reason?: string };
+  verdict?: { kind: "hold" | "loss" | "risk" | "ok"; title: string; reasons: string[] };
   /** 하단 "확인 전 전제" 목록 */
   cautions: string[];
   reviewDate: string;
@@ -54,11 +52,9 @@ export const eok = (won: number): string =>
     ? `${(won / 1e8).toLocaleString("ko-KR", { maximumFractionDigits: 1 })}억원`
     : `${num(Math.round(won / 1e4))}만원`;
 
-/** 층별 개요(요약) 비고 압축 — 괄호 안 법령 근거는 떼고 핵심(용도·부분층)만 남긴다. */
-const MAX_FLOOR_NOTE_LEN = 26;
+/** 층별 개요(요약) 비고 압축 — 근거 설명은 떼고 핵심(용도·부분층)만 남긴다. 글자를 자르지는 않는다. */
 function shortenFloorNote(note: string): string {
-  const base = note.split(" (")[0];
-  return base.length > MAX_FLOOR_NOTE_LEN ? `${base.slice(0, MAX_FLOOR_NOTE_LEN - 1)}…` : base;
+  return note.split(" (")[0].split(" — ")[0];
 }
 
 const LOT_SOURCE_LABEL: Record<string, string> = {
@@ -242,9 +238,6 @@ export function buildOnePagerFields(input: ReportInputs): OnePagerFields {
       });
     }
   }
-  const FLOOR_ROWS_MAX = 6;
-  const floorRows = floorRowsAll.slice(0, FLOOR_ROWS_MAX);
-  const floorRowsOmitted = Math.max(0, floorRowsAll.length - FLOOR_ROWS_MAX);
 
   /* ── 비용·사업성 ── */
   const costRows: OnePagerRow[] = [];
@@ -277,7 +270,7 @@ export function buildOnePagerFields(input: ReportInputs): OnePagerFields {
   }
 
   const verdict = p?.verdict
-    ? { kind: p.verdict.kind, title: p.verdict.title, reason: p.verdict.reasons[0] }
+    ? { kind: p.verdict.kind, title: p.verdict.title, reasons: p.verdict.reasons }
     : undefined;
 
   /* ── 확인 전 전제 ── */
@@ -300,8 +293,7 @@ export function buildOnePagerFields(input: ReportInputs): OnePagerFields {
     kpis,
     landRows,
     scaleRows,
-    floorRows,
-    floorRowsOmitted,
+    floorRows: floorRowsAll,
     costRows,
     verdict,
     cautions,

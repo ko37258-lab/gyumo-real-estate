@@ -53,7 +53,7 @@ import { useUsePricesStore } from "@/store/useprices";
 import { useProfitStore } from "@/store/profit";
 import { useMarketStore } from "@/store/market";
 import type { AIAnalysis, ReportInputs } from "@/lib/ai/types";
-import { ReportDocument } from "./ReportDocument";
+import { createReportDocument } from "./ReportDocument";
 
 /** 보고서 수록 항목 선택 (운영자 피드백 2026-07-17: "필요한 것만 체크해서 넣게") */
 type ReportSections = {
@@ -278,9 +278,7 @@ export function ReportDialog() {
     } catch (workerErr) {
       console.warn("[PDF] 워커 생성 실패 — 메인스레드로 폴백:", workerErr);
       const { pdf } = await import("@react-pdf/renderer");
-      return await pdf(
-        <ReportDocument input={input} analysis={analysis} />,
-      ).toBlob();
+      return await pdf(await createReportDocument({ input, analysis })).toBlob();
     }
   }
 
@@ -419,7 +417,7 @@ export function ReportDialog() {
             <div className="flex items-start gap-2 rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-[11.5px] text-amber-900 leading-relaxed">
               <Loader2Icon className="size-3.5 mt-0.5 shrink-0 animate-spin" />
               <span>
-                PDF를 만드는 중입니다. 수록 항목이 많으면 <b>1~2분</b> 정도 걸릴 수 있지만
+                PDF를 만드는 중입니다. 인터넷이 느리면 <b>1분 안팎</b> 걸릴 수 있지만
                 뒤에서 계산하는 동안 <b>이 화면은 계속 정상적으로 쓰실 수 있어요</b>
                 (다른 탭·창은 이동하지 말아 주세요 — 창을 닫으면 처음부터 다시 만들어야 해요).
                 드물게 브라우저에 <b>&ldquo;응답 없음&rdquo;</b> 창이 뜨면 <b>[대기]</b>를

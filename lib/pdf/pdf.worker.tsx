@@ -2,7 +2,7 @@
 // PDF 생성을 메인스레드(브라우저 탭) 밖에서 수행하는 모듈 워커.
 //
 // 왜: @react-pdf/renderer가 6~8페이지 분량의 표·SVG 다이어그램을 Yoga
-// 레이아웃 엔진으로 계산하는 데 실측 최대 2분 넘게 걸리는데, 이걸 메인스레드에서
+// 레이아웃 엔진으로 계산하는 데 몇 초 이상 걸리는데, 이걸 메인스레드에서
 // 돌리면 그동안 탭이 완전히 멈춰 브라우저가 "페이지 응답 없음"을 띄운다
 // (2026-07-27 실측·재현). @react-pdf/renderer 소스를 확인한 결과 DOM에
 // 의존하지 않고(self/fetch만 사용, Node.js 서버사이드 렌더링도 지원하는
@@ -11,8 +11,8 @@
 // 시간 자체는 줄지 않지만(여전히 무거운 계산), 계산이 워커 스레드에서 돌아가는
 // 동안 탭은 완전히 정상 — "응답 없음" 자체가 뜨지 않는다.
 import { pdf, Document, Page, Text } from "@react-pdf/renderer";
-import { ReportDocument } from "@/components/report/ReportDocument";
-import { OnePagerDocument } from "@/components/report/OnePagerDocument";
+import { createReportDocument } from "@/components/report/ReportDocument";
+import { createOnePagerDocument } from "@/components/report/OnePagerDocument";
 import { ensurePdfFonts } from "./fonts";
 import type { AIAnalysis, ReportInputs } from "@/lib/ai/types";
 import type { BrandConfig } from "@/lib/branding/types";
@@ -64,24 +64,20 @@ self.onmessage = async (e: MessageEvent<Req>) => {
     }
 
     if (msg.type === "generate-onepager") {
-      const doc = (
-        <OnePagerDocument
-          input={msg.input}
-          brand={msg.brand}
-          reporter={msg.reporter}
-          headline={msg.headline}
-          comment={msg.comment}
-        />
-      );
+      const doc = await createOnePagerDocument({
+        input: msg.input,
+        brand: msg.brand,
+        reporter: msg.reporter,
+        headline: msg.headline,
+        comment: msg.comment,
+      });
       const blob = await pdf(doc).toBlob();
       postMessage({ type: "generate-done", id: msg.id, blob } satisfies Res);
       return;
     }
 
     if (msg.type === "generate") {
-      const doc = (
-        <ReportDocument input={msg.input} analysis={msg.analysis} brand={msg.brand} />
-      );
+      const doc = await createReportDocument({ input: msg.input, analysis: msg.analysis, brand: msg.brand });
       const blob = await pdf(doc).toBlob();
       postMessage({ type: "generate-done", id: msg.id, blob } satisfies Res);
       return;

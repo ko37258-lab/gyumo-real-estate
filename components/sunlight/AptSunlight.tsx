@@ -395,14 +395,14 @@ export default function AptSunlight() {
       }
       setSeason(prevSeason);
       setHour(prevHour);
-      const [{ pdf }, { AptSunlightDocument }] = await Promise.all([
+      const [{ pdf }, { createAptSunlightDocument }] = await Promise.all([
         import("@react-pdf/renderer"),
         import("@/components/report/AptSunlightDocument"),
       ]);
       const reviewDate = todayYmd();
       const blob = await pdf(
-        <AptSunlightDocument
-          input={{
+        await createAptSunlightDocument({
+          input: {
             placeTitle: place.title,
             address: place.address,
             reviewDate,
@@ -440,9 +440,9 @@ export default function AptSunlight() {
                     slots: SUN_SLOTS,
                   }
                 : undefined,
-          }}
-          brand={getBrandConfig()}
-        />,
+          },
+          brand: getBrandConfig(),
+        }),
       ).toBlob();
       url = URL.createObjectURL(blob);
       const a = document.createElement("a");

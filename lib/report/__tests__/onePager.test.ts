@@ -185,7 +185,7 @@ describe("buildOnePagerFields", () => {
     // 따로 그려지므로 title에는 그 말을 섞지 않는다(중복 표기 방지).
     expect(f.verdict?.title).not.toContain("판정 보류");
     expect(f.verdict?.title).toContain("주요 가정 확인 전");
-    expect(f.verdict?.reason).toContain("기본값");
+    expect(f.verdict?.reasons[0]).toContain("기본값");
     expect(f.costRows.some((r) => r.label === "총사업비")).toBe(true);
   });
 
@@ -238,7 +238,6 @@ describe("buildOnePagerFields", () => {
       expect(f.floorRows.map((r) => r.label)).toEqual(["14F", "1F~13F", "B1~B2"]);
       expect(f.floorRows[1].value).toContain("×13개 층");
       expect(f.floorRows[2].value).toContain("×2개 층");
-      expect(f.floorRowsOmitted).toBe(0);
     });
 
     it("표의 합계(지상 그룹 면적×개수 합)는 floorTable 지상 합계와 일치한다 — 표와 요약 불일치 방지", () => {
@@ -257,10 +256,9 @@ describe("buildOnePagerFields", () => {
     it("floorTable이 없으면 floorRows는 빈 배열(한장 보고서가 없는 값을 지어내지 않는다)", () => {
       const f = buildOnePagerFields(makeInput());
       expect(f.floorRows).toEqual([]);
-      expect(f.floorRowsOmitted).toBe(0);
     });
 
-    it("그룹이 6개를 넘으면 6개만 담고 나머지 수를 floorRowsOmitted로 돌린다", () => {
+    it("그룹이 많아도 전부 돌려준다 — 몇 줄을 실을지는 지면 높이를 재서 정한다", () => {
       const manyRows = Array.from({ length: 10 }, (_, i) => ({
         floor: i + 1,
         areaSqm: 100 + i, // 전부 면적이 달라 그룹화되지 않음 → 10개 그룹
@@ -275,8 +273,7 @@ describe("buildOnePagerFields", () => {
           } as never,
         }),
       );
-      expect(f.floorRows).toHaveLength(6);
-      expect(f.floorRowsOmitted).toBe(4);
+      expect(f.floorRows).toHaveLength(10);
     });
   });
 });

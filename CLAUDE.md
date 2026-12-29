@@ -254,6 +254,12 @@ TOSS_SECRET_KEY=
 
 ## 10. 작업 로그
 
+- **2026-12-29** — **모든 PDF 보고서를 「빈칸 없이 꽉 차게, 위아래가 깨지지 않게」** (대표님 원칙 지시). 상세·한장·이행강제금·아파트 일조 4종 전부.
+  - `lib/pdf/pageFillPlan.ts`(숫자 계산) + `lib/pdf/pageFill.tsx`(`FillBlock`·`planFill`·`FilledPage`): 덩어리 높이를 먼저 재고 쪽을 나눈 뒤, 남는 높이를 그림·표 줄·상자가 나눠 갖는다. 덩어리는 쪽 경계에서 잘리지 않는다. 문서는 `async createXxxDocument()` 로 만든다(높이를 재야 해서 비동기).
+  - 이행강제금·일조는 `components/report/ShortReport.tsx` 공통 틀 — 글자 크기를 0.95~1.32배로 바꿔 보고 가장 잘 차는 것을 고른다. 한장 보고서는 세 열을 따로 채우고, 자리가 남으면 전제·층별 줄을 더 싣는다(말줄임 「…」 없앰).
+  - 글꼴을 woff → otf 로: PDF 계산 69초 → 1.4초(Node 실측).
+  - 시험: `reportLayout`·`onePagerPdf`·`shortReports`·`pageFillPlan` 이 표본 PDF 를 실제로 그려 쪽마다 바닥까지 찼는지·겹침·넘침을 검사한다. 결과 PDF 는 `tmp/report-check/`(커밋 안 함).
+
 - **2026-11-04** — **VWorld 키 장애 복구 + 키 오류를 자료 없음으로 삼키지 않기 + 취락지구 건폐율·용적률 반영** (대표님 지시, 계기: 제주시 한경면 조수리 364-3).
   - **장애 원인**: 운영 VWORLD_KEY 가 2026-10-19 무렵부터 VWorld 에서 `INVALID_KEY`(등록되지 않은 인증키)로 거절됐다. 도메인 문제(`INCORRECT_KEY`)나 서버 지역 문제가 아니다. Vercel 값은 6월 이후 수정 없음. 이유는 VWorld 콘솔을 봐야 안다. `fetchVworldLandChar` 가 이 오류를 "해당 필지 없음"으로 처리해 "나대지이거나 미등록"으로 안내하고 24시간 캐시했다. 건강검진 메일은 17일간 왔지만 「응답 없음」이라 원인을 알 수 없었고 읽히지 않았다. 조회 전에 크레딧을 먼저 차감해 빈 결과에도 차감됐다.
   - **판별법**: `/api/wms` 프록시는 VWorld 오류 XML 을 그대로 내주므로 운영 키 상태를 가려진 값 없이 확인할 수 있다. 로컬 대조 — 없는 키·BOM 붙은 키 = `INVALID_KEY`, 맞는 키+틀린 도메인 = `INCORRECT_KEY`.
@@ -696,3 +702,4 @@ TOSS_SECRET_KEY=
 4. **고상철 한자**는 **高相喆** (相, 尙 아님).
 5. 모든 UI 텍스트는 한국어 우선, 영문 보조.
 6. 결제·개인정보 다루는 부분은 Supabase RLS 정책 필수.
+7. **보고서는 빈칸 없이 꽉 차게, 쪽 위아래가 깨지지 않게** (2026-12-29 대표님 원칙). 새 보고서·새 섹션은 `FillBlock` 으로 만들고, `render(x)` 는 정확히 x 만큼 커져야 한다. react-pdf 의 자동 쪽 넘김(`wrap`)·`minPresenceAhead` 로 쪽을 나누지 말 것. 바꾼 뒤에는 `reportLayout`·`onePagerPdf`·`shortReports` 시험을 돌리고 PDF 를 눈으로 본다.

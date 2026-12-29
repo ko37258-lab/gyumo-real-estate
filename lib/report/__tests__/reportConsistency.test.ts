@@ -54,9 +54,8 @@ describe("E3 — PDF 본문 회귀 검사 (A·B 항목 재발 방지)", () => {
     ).toBe(true);
 
     const { renderToBuffer } = await import("@react-pdf/renderer");
-    const { ReportDocument } = await import("@/components/report/ReportDocument");
-    const React = await import("react");
-    const element = React.createElement(ReportDocument, { input, analysis });
+    const { createReportDocument } = await import("@/components/report/ReportDocument");
+    const element = await createReportDocument({ input, analysis });
     const buf = await renderToBuffer(element as never);
     const pages = extractPdfPages(buf);
     const all = joinAllText(pages);

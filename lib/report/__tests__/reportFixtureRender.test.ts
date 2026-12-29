@@ -10,7 +10,6 @@
 import { describe, it, expect } from "vitest";
 import path from "node:path";
 import fs from "node:fs";
-import React from "react";
 import {
   primeStoresWithFixture,
   buildFixtureReportInputs,
@@ -35,9 +34,9 @@ describe("E1 — 신뢰도 검수 표본 PDF 렌더", () => {
     const analysis = buildFixtureAnalysis();
 
     const { renderToBuffer } = await import("@react-pdf/renderer");
-    const { ReportDocument } = await import("@/components/report/ReportDocument");
+    const { createReportDocument } = await import("@/components/report/ReportDocument");
 
-    const element = React.createElement(ReportDocument, { input, analysis });
+    const element = await createReportDocument({ input, analysis });
     const buf = await renderToBuffer(element as never);
 
     ensureDirSync(OUT_DIR);

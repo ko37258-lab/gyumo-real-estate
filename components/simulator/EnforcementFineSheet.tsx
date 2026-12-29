@@ -199,16 +199,16 @@ export function EnforcementFineSheet({
         ["감경 사유", reds.length ? reds.map((r) => REDUCTION_LABEL[r]).join(" / ") + (reds.includes("agri") ? ` · 농어업 시설 ${agriArea}㎡ (${inCapital ? "수도권" : "수도권 외"})` : "") : "없음"],
         ["부과 가정", `연 ${times}회 × ${years}년`],
       ];
-      const [{ pdf }, { EnforcementFineDocument }] = await Promise.all([
+      const [{ pdf }, { createEnforcementFineDocument }] = await Promise.all([
         import("@react-pdf/renderer"),
         import("@/components/report/EnforcementFineDocument"),
       ]);
       const reviewDate = todayYmd();
       const blob = await pdf(
-        <EnforcementFineDocument
-          input={{ address: address || undefined, reviewDate, conditions, result }}
-          brand={getBrandConfig()}
-        />,
+        await createEnforcementFineDocument({
+          input: { address: address || undefined, reviewDate, conditions, result },
+          brand: getBrandConfig(),
+        }),
       ).toBlob();
       url = URL.createObjectURL(blob);
       const a = document.createElement("a");

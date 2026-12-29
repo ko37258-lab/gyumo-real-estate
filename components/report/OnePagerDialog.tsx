@@ -193,16 +193,8 @@ export function OnePagerDialog() {
     } catch (workerErr) {
       console.warn("[한장 보고서] 워커 실패 — 메인스레드 폴백:", workerErr);
       const { pdf } = await import("@react-pdf/renderer");
-      const { OnePagerDocument } = await import("./OnePagerDocument");
-      return await pdf(
-        <OnePagerDocument
-          input={input}
-          brand={brand}
-          reporter={reporter}
-          headline={headline}
-          comment={comment}
-        />,
-      ).toBlob();
+      const { createOnePagerDocument } = await import("./OnePagerDocument");
+      return await pdf(await createOnePagerDocument({ input, brand, reporter, headline, comment })).toBlob();
     }
   }
 
